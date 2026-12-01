@@ -6,6 +6,7 @@ use App\Http\Controllers\DispatchController;
 use App\Http\Controllers\Internal\TdlibWebhookController;
 use App\Http\Controllers\PreviewController;
 use App\Http\Controllers\SavedGroupController;
+use App\Http\Controllers\ScheduleController;
 use App\Http\Controllers\TagController;
 use App\Http\Middleware\VerifyTdlibWebhook;
 use Illuminate\Support\Facades\Route;
@@ -51,8 +52,15 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/dispatches/accounts/{account}/preview-targets', [DispatchController::class, 'previewTargets'])->name('dispatches.preview-targets');
     Route::post('/dispatches', [DispatchController::class, 'store'])->name('dispatches.store');
 
-    // Placeholder routes replaced in Tasks 5 & 6
-    Route::get('/schedules', fn () => response('Schedules Placeholder', 200))->name('schedules.index');
+    Route::get('/schedules', [ScheduleController::class, 'index'])->name('schedules.index');
+    Route::post('/targets/{target}/cancel', [ScheduleController::class, 'cancelTarget'])
+        ->whereNumber('target')
+        ->name('targets.cancel');
+    Route::post('/dispatches/{dispatch}/cancel-remaining', [ScheduleController::class, 'cancelRemaining'])
+        ->whereNumber('dispatch')
+        ->name('dispatches.cancel-remaining');
+
+    // Placeholder history routes replaced in Task 6
     Route::get('/dispatches', fn () => response('History Placeholder', 200))->name('dispatches.index');
     Route::get('/dispatches/{dispatch}', fn () => response('Dispatch Detail Placeholder', 200))
         ->whereNumber('dispatch')
