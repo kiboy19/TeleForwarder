@@ -3,6 +3,7 @@
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\DispatchController;
+use App\Http\Controllers\DispatchHistoryController;
 use App\Http\Controllers\Internal\TdlibWebhookController;
 use App\Http\Controllers\PreviewController;
 use App\Http\Controllers\SavedGroupController;
@@ -60,11 +61,19 @@ Route::middleware('auth')->group(function (): void {
         ->whereNumber('dispatch')
         ->name('dispatches.cancel-remaining');
 
-    // Placeholder history routes replaced in Task 6
-    Route::get('/dispatches', fn () => response('History Placeholder', 200))->name('dispatches.index');
-    Route::get('/dispatches/{dispatch}', fn () => response('Dispatch Detail Placeholder', 200))
+    Route::get('/dispatches', [DispatchHistoryController::class, 'index'])->name('dispatches.index');
+    Route::get('/dispatches/{dispatch}', [DispatchHistoryController::class, 'show'])
         ->whereNumber('dispatch')
         ->name('dispatches.show');
+    Route::post('/targets/{target}/recheck', [DispatchHistoryController::class, 'recheck'])
+        ->whereNumber('target')
+        ->name('targets.recheck');
+    Route::post('/targets/{target}/resolve', [DispatchHistoryController::class, 'resolve'])
+        ->whereNumber('target')
+        ->name('targets.resolve');
+    Route::post('/dispatches/{dispatch}/retry-failed', [DispatchHistoryController::class, 'retryFailed'])
+        ->whereNumber('dispatch')
+        ->name('dispatches.retry-failed');
 
     Route::scopeBindings()->group(function (): void {
         Route::get('/accounts/{account}/groups', [SavedGroupController::class, 'index'])->name('groups.index');
