@@ -5,6 +5,9 @@ x-laravel-env: &laravel-env
   APP_DEBUG: ${APP_DEBUG:-false}
   APP_URL: ${APP_URL:-https://promo.rajahemat.local}
   APP_TIMEZONE: UTC
+  LOG_CHANNEL: ${LOG_CHANNEL:-stderr}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  TRUSTED_PROXIES: ${TRUSTED_PROXIES:-*}
   DB_CONNECTION: pgsql
   DB_HOST: postgres
   DB_PORT: 5432
@@ -78,9 +81,33 @@ services:
         condition: service_healthy
       tdlib-service:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "php -r \"exit(@file_get_contents('http://127.0.0.1/up') === false ? 1 : 0);\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     networks:
       - edge_net
       - internal_net
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-promo.rajahemat.local}
+      CADDY_EMAIL: ${CADDY_EMAIL:-admin@rajahemat.local}
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    networks:
+      - edge_net
 
   worker:
     build:
@@ -134,3 +161,5 @@ volumes:
   pg_data:
   tdlib_sessions:
   laravel_private_storage:
+  caddy_data:
+  caddy_config:
