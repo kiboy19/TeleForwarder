@@ -1,0 +1,30 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Superpowers scratch workspace
+.superpowers/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+services/tdlib-service/.venv/
+services/tdlib-service/data/
+
+# TDLib local session data
+data/sessions/
+
+# Laravel / Node (Stage 2+)
+vendor/
+node_modules/
+storage/app/private/previews/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
