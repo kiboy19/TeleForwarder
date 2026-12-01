@@ -18,6 +18,9 @@ RUN install-php-extensions \
     intl \
     opcache
 
+# Prevent PHP stack traces from ever recording function arguments (OTP, 2FA password, encryption keys).
+RUN printf "zend.exception_ignore_args = On\nexpose_php = Off\n" > /usr/local/etc/php/conf.d/99-rajahemat-security.ini
+
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /app
@@ -27,7 +30,8 @@ RUN composer install --no-dev --no-interaction --no-scripts --prefer-dist
 COPY apps/web /app
 COPY --from=assets /app/public/build /app/public/build
 
-RUN composer dump-autoload --optimize --no-dev \
+RUN rm -f /app/bootstrap/cache/*.php /app/.env \
+    && composer dump-autoload --optimize --no-dev \
     && mkdir -p /app/storage/app/private/previews /app/storage/framework/cache /app/storage/framework/sessions /app/storage/framework/views /app/bootstrap/cache \
     && chown -R www-data:www-data /app/storage /app/bootstrap/cache
 

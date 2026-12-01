@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Exceptions\TdlibServiceException;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
@@ -22,6 +24,25 @@ class TdlibClient
         }
 
         return $req;
+    }
+
+    /**
+     * Execute an HTTP call and convert transport/timeout errors into TdlibServiceException
+     * without propagating raw exception args.
+     *
+     * @param  callable(): Response  $callback
+     */
+    private function send(callable $callback): Response
+    {
+        try {
+            return $callback();
+        } catch (ConnectionException|RequestException) {
+            throw new TdlibServiceException(
+                'TDLIB_UNREACHABLE',
+                'Layanan Telegram sedang tidak dapat dihubungi atau timeout. Coba lagi sebentar.',
+                503
+            );
+        }
     }
 
     /**
@@ -52,16 +73,16 @@ class TdlibClient
     /** @return array<string, mixed> */
     public function health(): array
     {
-        return $this->parseJson($this->http(withToken: false)->get('/health'));
+        return $this->parseJson($this->send(fn () => $this->http(withToken: false)->get('/health')));
     }
 
     /** @return array<string, mixed> */
     public function connect(string $accountId, string $encryptionKeyB64): array
     {
         return $this->parseJson(
-            $this->http()->post("/accounts/{$accountId}/connect", [
+            $this->send(fn () => $this->http()->post("/accounts/{$accountId}/connect", [
                 'encryption_key_b64' => $encryptionKeyB64,
-            ])
+            ]))
         );
     }
 
@@ -69,9 +90,9 @@ class TdlibClient
     public function submitPhone(string $accountId, string $phoneNumber): array
     {
         return $this->parseJson(
-            $this->http()->post("/accounts/{$accountId}/auth/phone", [
+            $this->send(fn () => $this->http()->post("/accounts/{$accountId}/auth/phone", [
                 'phone_number' => $phoneNumber,
-            ])
+            ]))
         );
     }
 
@@ -79,9 +100,9 @@ class TdlibClient
     public function submitCode(string $accountId, string $code): array
     {
         return $this->parseJson(
-            $this->http()->post("/accounts/{$accountId}/auth/code", [
+            $this->send(fn () => $this->http()->post("/accounts/{$accountId}/auth/code", [
                 'code' => $code,
-            ])
+            ]))
         );
     }
 
@@ -89,32 +110,32 @@ class TdlibClient
     public function submitPassword(string $accountId, string $password): array
     {
         return $this->parseJson(
-            $this->http()->post("/accounts/{$accountId}/auth/password", [
+            $this->send(fn () => $this->http()->post("/accounts/{$accountId}/auth/password", [
                 'password' => $password,
-            ])
+            ]))
         );
     }
 
     /** @return array<string, mixed> */
     public function disconnect(string $accountId): array
     {
-        return $this->parseJson($this->http()->post("/accounts/{$accountId}/disconnect"));
+        return $this->parseJson($this->send(fn () => $this->http()->post("/accounts/{$accountId}/disconnect")));
     }
 
     /** @return array<string, mixed> */
     public function logout(string $accountId): array
     {
-        return $this->parseJson($this->http()->post("/accounts/{$accountId}/logout"));
+        return $this->parseJson($this->send(fn () => $this->http()->post("/accounts/{$accountId}/logout")));
     }
 
     /** @return array<int, array<string, mixed>> */
     public function listChats(string $accountId, string $query = '', int $limit = 100): array
     {
         $res = $this->parseJson(
-            $this->http()->get("/accounts/{$accountId}/chats", [
+            $this->send(fn () => $this->http()->get("/accounts/{$accountId}/chats", [
                 'query' => $query,
                 'limit' => $limit,
-            ])
+            ]))
         );
 
         return (array) ($res['chats'] ?? []);
@@ -124,10 +145,10 @@ class TdlibClient
     public function listTopics(string $accountId, int $chatId, string $query = '', int $limit = 100): array
     {
         $res = $this->parseJson(
-            $this->http()->get("/accounts/{$accountId}/chats/{$chatId}/topics", [
+            $this->send(fn () => $this->http()->get("/accounts/{$accountId}/chats/{$chatId}/topics", [
                 'query' => $query,
                 'limit' => $limit,
-            ])
+            ]))
         );
 
         return (array) ($res['topics'] ?? []);
@@ -137,9 +158,9 @@ class TdlibClient
     public function resolveStoreBot(string $accountId, string $botUsername): array
     {
         return $this->parseJson(
-            $this->http()->post("/accounts/{$accountId}/store-bot/resolve", [
+            $this->send(fn () => $this->http()->post("/accounts/{$accountId}/store-bot/resolve", [
                 'bot_username' => $botUsername,
-            ])
+            ]))
         );
     }
 
@@ -147,10 +168,10 @@ class TdlibClient
     public function listMessages(string $accountId, int $chatId, int $limit = 30, int $fromMessageId = 0): array
     {
         $res = $this->parseJson(
-            $this->http()->get("/accounts/{$accountId}/chats/{$chatId}/messages", [
+            $this->send(fn () => $this->http()->get("/accounts/{$accountId}/chats/{$chatId}/messages", [
                 'limit' => $limit,
                 'from_message_id' => $fromMessageId,
-            ])
+            ]))
         );
 
         return (array) ($res['messages'] ?? []);
@@ -160,13 +181,13 @@ class TdlibClient
     public function verifyMessage(string $accountId, int $chatId, int $messageId): array
     {
         return $this->parseJson(
-            $this->http()->get("/accounts/{$accountId}/chats/{$chatId}/messages/{$messageId}/verify")
+            $this->send(fn () => $this->http()->get("/accounts/{$accountId}/chats/{$chatId}/messages/{$messageId}/verify"))
         );
     }
 
     public function downloadFile(string $accountId, int $fileId): Response
     {
-        $response = $this->http()->get("/accounts/{$accountId}/files/{$fileId}/download");
+        $response = $this->send(fn () => $this->http()->get("/accounts/{$accountId}/files/{$fileId}/download"));
         if (! $response->successful()) {
             $this->parseJson($response);
         }
@@ -185,14 +206,14 @@ class TdlibClient
         ?string $idempotencyRef = null,
     ): array {
         return $this->parseJson(
-            $this->http()->post("/accounts/{$accountId}/forward", [
+            $this->send(fn () => $this->http()->post("/accounts/{$accountId}/forward", [
                 'from_chat_id' => $fromChatId,
                 'message_id' => $messageId,
                 'to_chat_id' => $toChatId,
                 'topic_id' => $topicId,
                 'schedule_date_utc' => $scheduleDateUtc,
                 'idempotency_ref' => $idempotencyRef,
-            ])
+            ]))
         );
     }
 
@@ -200,10 +221,10 @@ class TdlibClient
     public function cancelScheduled(string $accountId, int $chatId, int $scheduledMessageId): array
     {
         return $this->parseJson(
-            $this->http()->post("/accounts/{$accountId}/scheduled/cancel", [
+            $this->send(fn () => $this->http()->post("/accounts/{$accountId}/scheduled/cancel", [
                 'chat_id' => $chatId,
                 'scheduled_message_id' => $scheduledMessageId,
-            ])
+            ]))
         );
     }
 
@@ -211,7 +232,7 @@ class TdlibClient
     public function reconcile(string $accountId, array $payload): array
     {
         return $this->parseJson(
-            $this->http()->post("/accounts/{$accountId}/reconcile", $payload)
+            $this->send(fn () => $this->http()->post("/accounts/{$accountId}/reconcile", $payload))
         );
     }
 }

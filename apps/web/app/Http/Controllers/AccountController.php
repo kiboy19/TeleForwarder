@@ -174,9 +174,13 @@ class AccountController extends Controller
 
     public function resumeQueue(TelegramAccount $account): RedirectResponse
     {
-        $this->accounts->resumePausedQueue($account);
+        try {
+            $this->accounts->resumePausedQueue($account);
 
-        return redirect()->route('accounts.index')->with('status', "Antrean tertunda akun {$account->label} dilanjutkan.");
+            return redirect()->route('accounts.index')->with('status', "Antrean tertunda akun {$account->label} dilanjutkan.");
+        } catch (TdlibServiceException $e) {
+            return back()->withErrors(['account' => $e->getMessage()]);
+        }
     }
 
     public function cancelQueue(TelegramAccount $account): RedirectResponse

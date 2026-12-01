@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\TdlibServiceException;
 use App\Models\DispatchEvent;
 use App\Models\TelegramAccount;
 use Illuminate\Support\Facades\DB;
@@ -21,10 +22,15 @@ class AccountService
             'session_key_encrypted' => $encryptionKeyB64,
         ]);
 
-        return $this->syncAuthState(
-            $account,
-            $this->tdlib->connect($account->id, $encryptionKeyB64)
-        );
+        try {
+            return $this->syncAuthState(
+                $account,
+                $this->tdlib->connect($account->id, $encryptionKeyB64)
+            );
+        } catch (\Throwable $e) {
+            $account->delete();
+            throw $e;
+        }
     }
 
     public function reconnect(TelegramAccount $account): TelegramAccount
@@ -130,6 +136,14 @@ class AccountService
 
     public function resumePausedQueue(TelegramAccount $account): TelegramAccount
     {
+        if ($account->auth_status !== 'ready') {
+            throw new TdlibServiceException(
+                'ACCOUNT_NOT_READY',
+                'Hubungkan atau login ulang akun terlebih dahulu sebelum melanjutkan antrean tertunda.',
+                422
+            );
+        }
+
         $account->update([
             'is_queue_paused' => false,
             'pause_reason' => null,
@@ -173,16 +187,42 @@ class AccountService
     }
 
     /**
-     * @param array<string, mixed> $state
+     * @param  array<string, mixed>  $state
      */
     private function syncAuthState(TelegramAccount $account, array $state): TelegramAccount
     {
         $status = (string) ($state['auth_status'] ?? $account->auth_status);
-        $account->auth_status = $status;
 
         if (! empty($state['telegram_user_id'])) {
-            $account->telegram_user_id = (int) $state['telegram_user_id'];
+            $tgUserId = (int) $state['telegram_user_id'];
+            $conflict = TelegramAccount::active()
+                ->where('telegram_user_id', $tgUserId)
+                ->where('id', '!=', $account->id)
+                ->exists();
+
+            if ($conflict) {
+                try {
+                    $this->tdlib->logout($account->id);
+                } catch (\Throwable) {
+                }
+                $account->update([
+                    'auth_status' => 'disconnected',
+                    'telegram_user_id' => null,
+                    'username' => null,
+                ]);
+
+                throw new TdlibServiceException(
+                    'DUPLICATE_TELEGRAM_ACCOUNT',
+                    'Akun Telegram ini sudah terhubung pada kartu akun aktif lain.',
+                    409
+                );
+            }
+
+            $account->telegram_user_id = $tgUserId;
         }
+
+        $account->auth_status = $status;
+
         if (! empty($state['username'])) {
             $account->username = (string) $state['username'];
         }
@@ -200,10 +240,13 @@ class AccountService
     {
         $clean = preg_replace('/\s+/', '', trim($rawPhone)) ?? '';
         $len = strlen($clean);
-        if ($len <= 6) {
+        if ($len <= 4) {
             return str_repeat('*', $len);
         }
+        if ($len <= 8) {
+            return substr($clean, 0, 2).str_repeat('*', max(1, $len - 4)).substr($clean, -2);
+        }
 
-        return substr($clean, 0, 4).str_repeat('*', $len - 8).substr($clean, -4);
+        return substr($clean, 0, 4).str_repeat('*', max(1, $len - 8)).substr($clean, -4);
     }
 }

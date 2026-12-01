@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -12,7 +13,7 @@ return new class extends Migration
             $table->uuid('id')->primary();
             $table->string('label', 120);
             $table->string('phone_number_masked', 32)->nullable();
-            $table->bigInteger('telegram_user_id')->nullable()->unique();
+            $table->bigInteger('telegram_user_id')->nullable();
             $table->string('username', 120)->nullable();
             $table->bigInteger('store_bot_chat_id')->nullable();
             $table->string('store_bot_username', 120)->nullable();
@@ -27,6 +28,10 @@ return new class extends Migration
             $table->timestampTz('archived_at')->nullable()->index();
             $table->timestampsTz();
         });
+
+        DB::statement(
+            'CREATE UNIQUE INDEX uq_telegram_accounts_user_id_active ON telegram_accounts (telegram_user_id) WHERE telegram_user_id IS NOT NULL AND archived_at IS NULL'
+        );
     }
 
     public function down(): void

@@ -73,12 +73,18 @@
                                 Antrean dijeda ({{ $account->pause_reason ?? 'interupsi' }}) — {{ $account->pending_targets_count }} target Menunggu tertunda.
                             </div>
                             <div class="flex flex-wrap gap-2 mt-2">
-                                <form method="POST" action="{{ route('accounts.resume-queue', $account) }}">
-                                    @csrf
-                                    <button type="submit" class="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700">
-                                        Lanjutkan Antrean
-                                    </button>
-                                </form>
+                                @if ($account->auth_status === 'ready')
+                                    <form method="POST" action="{{ route('accounts.resume-queue', $account) }}">
+                                        @csrf
+                                        <button type="submit" class="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700">
+                                            Lanjutkan Antrean
+                                        </button>
+                                    </form>
+                                @else
+                                    <span class="px-2.5 py-1 rounded bg-rose-100 text-rose-700">
+                                        Hubungkan akun dulu untuk melanjutkan antrean
+                                    </span>
+                                @endif
                                 <form method="POST" action="{{ route('accounts.cancel-queue', $account) }}"
                                       onsubmit="return confirm('Batalkan semua target Menunggu yang tertunda untuk akun ini?')">
                                     @csrf

@@ -7,6 +7,8 @@ use App\Models\SavedGroup;
 use App\Models\Tag;
 use App\Models\TelegramAccount;
 use App\Services\TdlibClient;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -114,7 +116,8 @@ class SavedGroupController extends Controller
             'tag_ids.*' => ['integer'],
         ]);
 
-        $topicId = isset($data['topic_id']) && $data['topic_id'] !== '' ? (int) $data['topic_id'] : null;
+        $rawTopicId = isset($data['topic_id']) && $data['topic_id'] !== '' ? (int) $data['topic_id'] : 0;
+        $topicId = $rawTopicId > 0 ? $rawTopicId : null;
 
         $exists = SavedGroup::query()
             ->where('telegram_account_id', $account->id)
@@ -128,19 +131,25 @@ class SavedGroupController extends Controller
             ]);
         }
 
-        $group = SavedGroup::create([
-            'telegram_account_id' => $account->id,
-            'chat_id' => (int) $data['chat_id'],
-            'topic_id' => $topicId,
-            'chat_title' => trim($data['chat_title']),
-            'topic_title' => isset($data['topic_title']) && trim((string) $data['topic_title']) !== ''
-                ? trim((string) $data['topic_title'])
-                : null,
-            'is_forum' => (bool) ($data['is_forum'] ?? false),
-            'is_active' => true,
-            'posting_rules_note' => isset($data['posting_rules_note']) ? trim((string) $data['posting_rules_note']) : null,
-            'last_synced_at' => now()->utc(),
-        ]);
+        try {
+            $group = SavedGroup::create([
+                'telegram_account_id' => $account->id,
+                'chat_id' => (int) $data['chat_id'],
+                'topic_id' => $topicId,
+                'chat_title' => trim($data['chat_title']),
+                'topic_title' => $topicId !== null && isset($data['topic_title']) && trim((string) $data['topic_title']) !== ''
+                    ? trim((string) $data['topic_title'])
+                    : null,
+                'is_forum' => (bool) ($data['is_forum'] ?? false),
+                'is_active' => true,
+                'posting_rules_note' => isset($data['posting_rules_note']) ? trim((string) $data['posting_rules_note']) : null,
+                'last_synced_at' => now()->utc(),
+            ]);
+        } catch (UniqueConstraintViolationException|QueryException) {
+            return back()->withInput()->withErrors([
+                'chat_id' => 'Grup/topik ini sudah tersimpan pada akun tersebut.',
+            ]);
+        }
 
         $this->syncOwnedTags($account, $group, (array) ($data['tag_ids'] ?? []));
 

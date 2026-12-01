@@ -26,25 +26,36 @@ class SyncTdlibClientsCommand extends Command
             return self::FAILURE;
         }
 
-        $activeIds = collect((array) ($health['active_accounts'] ?? []))
+        // Only treat clients that are healthy/ready or currently connecting as already active.
+        $healthyActiveIds = collect((array) ($health['active_accounts'] ?? []))
+            ->filter(fn ($row) => is_array($row)
+                && ! empty($row['account_id'])
+                && in_array((string) ($row['auth_status'] ?? ''), ['ready', 'connecting'], true))
             ->pluck('account_id')
-            ->filter()
             ->flip();
 
         $accounts = TelegramAccount::readyForBootstrap()->get();
         $reconnected = 0;
 
         foreach ($accounts as $account) {
-            if ($activeIds->has($account->id)) {
+            if ($healthyActiveIds->has($account->id)) {
                 continue;
             }
 
             try {
                 $state = $tdlib->connect($account->id, (string) $account->session_key_encrypted);
                 $status = (string) ($state['auth_status'] ?? '');
-                if ($status !== '' && $status !== 'ready') {
-                    $account->update(['auth_status' => $status]);
+
+                // Do not downgrade DB 'ready' to transient 'connecting' on a slow cold boot.
+                if (in_array($status, ['revoked', 'awaiting_phone', 'error'], true)) {
+                    $updates = ['auth_status' => $status === 'awaiting_phone' ? 'revoked' : $status];
+                    if ($account->dispatchTargets()->where('dispatch_targets.status', 'pending')->exists()) {
+                        $updates['is_queue_paused'] = true;
+                        $updates['pause_reason'] = 'session_revoked';
+                    }
+                    $account->update($updates);
                 }
+
                 $reconnected++;
             } catch (TdlibServiceException|\Throwable $e) {
                 Log::error('failed to bootstrap tdlib client', [

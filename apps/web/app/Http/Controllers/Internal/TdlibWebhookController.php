@@ -8,6 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class TdlibWebhookController extends Controller
 {
@@ -27,6 +28,10 @@ class TdlibWebhookController extends Controller
         $accountId = (string) $request->input('account_id', '');
         $payload = (array) $request->input('payload', []);
 
+        if ($accountId !== '' && ! Str::isUuid($accountId)) {
+            return response()->json(['error' => 'Invalid account_id'], 400);
+        }
+
         if ($event === 'auth_state_changed' && $accountId !== '') {
             $this->handleAuthStateChanged($accountId, $payload);
         } else {
@@ -40,7 +45,7 @@ class TdlibWebhookController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $payload
+     * @param  array<string, mixed>  $payload
      */
     private function handleAuthStateChanged(string $accountId, array $payload): void
     {
@@ -55,10 +60,18 @@ class TdlibWebhookController extends Controller
                 return;
             }
 
+            $prevStatus = $account->auth_status;
             $updates = ['auth_status' => $newStatus];
 
             if (array_key_exists('telegram_user_id', $payload) && $payload['telegram_user_id'] !== null) {
-                $updates['telegram_user_id'] = (int) $payload['telegram_user_id'];
+                $tgUserId = (int) $payload['telegram_user_id'];
+                $conflict = TelegramAccount::active()
+                    ->where('telegram_user_id', $tgUserId)
+                    ->where('id', '!=', $account->id)
+                    ->exists();
+                if (! $conflict) {
+                    $updates['telegram_user_id'] = $tgUserId;
+                }
             }
             if (array_key_exists('username', $payload) && $payload['username'] !== null) {
                 $updates['username'] = (string) $payload['username'];
@@ -69,13 +82,18 @@ class TdlibWebhookController extends Controller
                 $updates['last_error_message'] = null;
             }
 
-            if ($newStatus === 'revoked') {
+            $isInterruption = $newStatus === 'revoked'
+                || ($prevStatus === 'ready' && in_array($newStatus, ['disconnected', 'error'], true));
+
+            if ($isInterruption) {
                 $hasPending = $account->dispatchTargets()
                     ->where('dispatch_targets.status', 'pending')
                     ->exists();
                 if ($hasPending) {
                     $updates['is_queue_paused'] = true;
-                    $updates['pause_reason'] = 'session_revoked';
+                    $updates['pause_reason'] = $newStatus === 'revoked'
+                        ? 'session_revoked'
+                        : 'unexpected_disconnect';
                 }
             }
 

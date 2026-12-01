@@ -54,14 +54,24 @@
                     },
                     async pickChat(chat) {
                         this.selectedChat = chat;
+                        this.error = '';
                         this.topics = [];
                         this.selectedTopicId = '';
                         this.selectedTopicTitle = '';
                         if (chat.is_forum) {
-                            const url = '{{ url('/accounts/'.$account->id.'/groups/telegram-chats') }}/' + chat.chat_id + '/topics';
-                            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
-                            const data = await res.json();
-                            if (res.ok) this.topics = data.topics || [];
+                            const targetChatId = chat.chat_id;
+                            try {
+                                const url = '{{ url('/accounts/'.$account->id.'/groups/telegram-chats') }}/' + targetChatId + '/topics';
+                                const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+                                const data = await res.json();
+                                if (this.selectedChat?.chat_id !== targetChatId) return;
+                                if (!res.ok) throw new Error(data.error || 'Gagal memuat topik forum');
+                                this.topics = data.topics || [];
+                            } catch (e) {
+                                if (this.selectedChat?.chat_id === targetChatId) {
+                                    this.error = e.message;
+                                }
+                            }
                         }
                     }
                  }">
