@@ -19,10 +19,17 @@ class RedactSensitiveProcessor implements ProcessorInterface
         'authorization',
         'api_hash',
         'telegram_api_hash',
+        'tdlib_internal_token',
+        'tdlib_webhook_secret',
+        'app_key',
+        'postgres_password',
+        'db_password',
         'token',
         'secret',
         'webhook_secret',
         'internal_token',
+        'cookie',
+        'set-cookie',
     ];
 
     public function __invoke(LogRecord $record): LogRecord
@@ -36,15 +43,18 @@ class RedactSensitiveProcessor implements ProcessorInterface
 
     private function scrubMessage(string $message): string
     {
+        $keys = self::SENSITIVE_KEYS;
+        usort($keys, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+
         $keysPattern = implode('|', array_map(
             static fn (string $k): string => preg_quote($k, '/'),
-            self::SENSITIVE_KEYS
+            $keys
         ));
 
-        // Redact inline key=value or key: value pairs (quoted or unquoted).
+        // Redact inline key=value, key: value, and JSON "key":"value" pairs.
         $scrubbed = preg_replace(
-            '/\b('.$keysPattern.')\s*([=:])\s*(?:"[^"]*"|\'[^\']*\'|\S+)/i',
-            '$1$2[REDACTED]',
+            '/(["\']?)('.$keysPattern.')\1\s*([=:])\s*(?:"[^"]*"|\'[^\']*\'|[^\s,}\]]+)/i',
+            '$1$2$1$3[REDACTED]',
             $message
         ) ?? $message;
 

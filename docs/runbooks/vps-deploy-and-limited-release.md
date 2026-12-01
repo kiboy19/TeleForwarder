@@ -54,19 +54,18 @@ Pastikan nilai berikut terisi di `.env`:
    ```bash
    docker build -f docker/tdlib-base/Dockerfile -t rajahemat-tdlib-base:pinned .
    ```
-2. **Build & jalankan seluruh stack:**
+2. **Build image aplikasi, nyalakan PostgreSQL, dan jalankan migrasi SEBELUM menyalakan `worker`/`scheduler`:**
    ```bash
    docker compose build
-   docker compose up -d
+   docker compose up -d postgres
+   docker compose run --rm web php artisan migrate --force
    ```
-3. **Jalankan migrasi database PostgreSQL & buat akun pemilik tunggal (1 kali):**
+3. **Jalankan seluruh stack & buat akun pemilik tunggal (1 kali):**
    ```bash
-   docker compose exec web php artisan migrate --force
-   docker compose exec web php artisan config:cache
-   docker compose exec web php artisan route:cache
-   docker compose exec web php artisan view:cache
-   docker compose exec -it web php artisan rajahemat:create-owner
+   docker compose up -d
+   docker compose exec -it web php artisan rajahemat:create-owner owner@rajahemat.id
    ```
+   > **Catatan:** Jangan menjalankan `config:cache` secara manual di dalam satu container saja karena `web`, `worker`, dan `scheduler` tidak berbagi `bootstrap/cache`; seluruh konfigurasi dibaca langsung dari environment variables di `docker-compose.yml` sehingga perubahan `.env` langsung berlaku saat `docker compose up -d`.
 
 ---
 

@@ -29,7 +29,9 @@ class SecurityHardeningTest extends TestCase
         $caddyPath = base_path('../../docker/caddy/Caddyfile');
         $this->assertFileExists($caddyPath);
         $caddyfile = (string) file_get_contents($caddyPath);
-        $this->assertStringContainsString('respond /internal/* 403', $caddyfile);
+        $this->assertStringContainsString('/internal/*', $caddyfile);
+        $this->assertStringContainsString('/index.php/*', $caddyfile);
+        $this->assertStringContainsString('respond @blocked 403', $caddyfile);
         $this->assertStringContainsString('reverse_proxy web:80', $caddyfile);
         $this->assertStringContainsString('Strict-Transport-Security', $caddyfile);
 

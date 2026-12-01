@@ -113,8 +113,8 @@ return [
             ],
             'formatter' => env('LOG_STDERR_FORMATTER', \Monolog\Formatter\JsonFormatter::class),
             'processors' => [
-                PsrLogMessageProcessor::class,
                 App\Logging\RedactSensitiveProcessor::class,
+                PsrLogMessageProcessor::class,
             ],
         ],
 

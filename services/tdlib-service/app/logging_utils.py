@@ -11,11 +11,17 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "phone_number",
         "encryption_key_b64",
         "database_encryption_key",
+        "session_key_encrypted",
         "x-internal-token",
         "x-signature-256",
         "authorization",
         "api_hash",
         "telegram_api_hash",
+        "tdlib_internal_token",
+        "tdlib_webhook_secret",
+        "app_key",
+        "postgres_password",
+        "db_password",
         "token",
         "secret",
         "webhook_secret",
@@ -55,14 +61,14 @@ def redact_sensitive(value: Any) -> Any:
 
 _KEY_PATTERN = "|".join(re.escape(k) for k in sorted(SENSITIVE_KEYS, key=len, reverse=True))
 _INLINE_SECRET_RE = re.compile(
-    rf'\b({_KEY_PATTERN})\s*([=:])\s*(?:"[^"]*"|\'[^\']*\'|\S+)',
+    rf'(["\']?)({_KEY_PATTERN})\1\s*([=:])\s*(?:"[^"]*"|\'[^\']*\'|[^\s,}}\]]+)',
     re.IGNORECASE,
 )
 _BEARER_RE = re.compile(r"\b(Bearer)\s+\S+", re.IGNORECASE)
 
 
 def scrub_message(message: str) -> str:
-    cleaned = _INLINE_SECRET_RE.sub(r"\1\2[REDACTED]", message)
+    cleaned = _INLINE_SECRET_RE.sub(r"\1\2\1\3[REDACTED]", message)
     return _BEARER_RE.sub(r"\1 [REDACTED]", cleaned)
 
 

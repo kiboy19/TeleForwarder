@@ -5,8 +5,12 @@
 {$APP_DOMAIN:promo.rajahemat.local} {
 	encode zstd gzip
 
-	# Strictly block public internet access to internal TDLib webhook routes.
-	respond /internal/* 403
+	# Strictly block public internet access to internal TDLib webhook routes
+	# and direct /index.php PATH_INFO routing bypasses.
+	@blocked {
+		path /internal /internal/* /index.php /index.php/*
+	}
+	respond @blocked 403
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"

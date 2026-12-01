@@ -86,3 +86,23 @@ def test_json_formatter_scrubs_inline_secrets_in_log_message():
     assert "tok_internal_abc" not in raw_line
     assert "jwt_xyz" not in raw_line
 
+
+def test_json_formatter_scrubs_inline_json_and_env_var_secrets():
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonRedactingFormatter())
+    logger = logging.getLogger("test.redaction.json_inline")
+    logger.handlers = [handler]
+    logger.setLevel(logging.ERROR)
+    logger.propagate = False
+
+    logger.error(
+        'Failed body {"password":"Json2FA!","code":"778899","encryption_key_b64":"key_b64_val"} TDLIB_INTERNAL_TOKEN=tok_999 TDLIB_WEBHOOK_SECRET=whsec_888'
+    )
+    raw_line = stream.getvalue()
+    assert "Json2FA!" not in raw_line
+    assert "778899" not in raw_line
+    assert "key_b64_val" not in raw_line
+    assert "tok_999" not in raw_line
+    assert "whsec_888" not in raw_line
+
