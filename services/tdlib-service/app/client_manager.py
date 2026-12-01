@@ -31,6 +31,19 @@ _TDLIB_AUTH_STATE_MAP: dict[str, str] = {
 }
 
 
+def extract_message_topic_id(msg: dict[str, Any]) -> int | None:
+    """Extract forum topic ID across both modern TDLib (`topic_id`) and legacy (`message_thread_id`)."""
+    topic_obj = msg.get("topic_id")
+    if isinstance(topic_obj, dict):
+        if topic_obj.get("@type") == "messageTopicForum" and topic_obj.get("forum_topic_id"):
+            return int(topic_obj["forum_topic_id"])
+        return None
+    thread_id = msg.get("message_thread_id")
+    if thread_id:
+        return int(thread_id)
+    return None
+
+
 class AccountNotConnectedError(RuntimeError):
     """Raised when an operation targets an account with no active TDLib client."""
 
@@ -53,6 +66,8 @@ class AccountSessionState:
     telegram_user_id: int | None = None
     username: str | None = None
     _auth_event: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
+    _closed_event: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
+    _update_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
 
 class ClientManager:
@@ -108,6 +123,11 @@ class ClientManager:
 
     def mark_client_initiated_cancel(self, account_id: UUID, chat_id: int, message_id: int) -> None:
         self._client_initiated_cancels.setdefault(str(account_id), set()).add((chat_id, message_id))
+
+    def unmark_client_initiated_cancel(self, account_id: UUID, chat_id: int, message_id: int) -> None:
+        bucket = self._client_initiated_cancels.get(str(account_id))
+        if bucket:
+            bucket.discard((chat_id, message_id))
 
     def consume_client_initiated_cancel(self, account_id: str, chat_id: int, message_id: int) -> bool:
         bucket = self._client_initiated_cancels.get(account_id)
@@ -183,10 +203,20 @@ class ClientManager:
         if not account_id:
             return
         session = self._sessions.get(account_id)
-        if not session:
+        if not session or session.client_id != client_id:
             return
 
+        async with session._update_lock:
+            if session.client_id != client_id:
+                return
+            await self._dispatch_account_update(session, event)
+
+    async def _dispatch_account_update(
+        self, session: AccountSessionState, event: dict[str, Any]
+    ) -> None:
+        account_id = session.account_id
         etype = event.get("@type")
+
         if etype == "updateAuthorizationState":
             await self._handle_auth_state_update(session, event.get("authorization_state") or {})
             return
@@ -221,11 +251,14 @@ class ClientManager:
         elif etype == "updateNewMessage":
             msg = event.get("message") or {}
             sender = msg.get("sender_id") or {}
+            content = msg.get("content") or {}
             if (
                 session.telegram_user_id is not None
                 and sender.get("@type") == "messageSenderUser"
                 and sender.get("user_id") == session.telegram_user_id
+                and msg.get("sending_state") is None
                 and msg.get("scheduling_state") is None
+                and content.get("@type") == "messagePhoto"
             ):
                 await self._webhook.emit(
                     "scheduled_message_published",
@@ -233,11 +266,13 @@ class ClientManager:
                     {
                         "chat_id": msg.get("chat_id"),
                         "message_id": msg.get("id"),
-                        "topic_id": msg.get("message_thread_id") or None,
+                        "topic_id": extract_message_topic_id(msg),
                         "date_utc": msg.get("date"),
                     },
                 )
         elif etype == "updateDeleteMessages":
+            if event.get("from_cache", False) or not event.get("is_permanent", False):
+                return
             chat_id = int(event.get("chat_id", 0))
             raw_ids = [int(mid) for mid in event.get("message_ids", [])]
             external_ids = [
@@ -245,7 +280,7 @@ class ClientManager:
                 for mid in raw_ids
                 if not self.consume_client_initiated_cancel(account_id, chat_id, mid)
             ]
-            if external_ids and event.get("is_permanent", False):
+            if external_ids:
                 await self._webhook.emit(
                     "scheduled_message_deleted",
                     account_id,
@@ -267,35 +302,50 @@ class ClientManager:
         td_type = str(auth_state.get("@type", ""))
         prev_status = session.auth_status
 
+        if td_type == "authorizationStateClosed":
+            session._closed_event.set()
+
         if td_type == "authorizationStateWaitTdlibParameters":
             key_b64 = self._encryption_keys.get(session.account_id, "")
             acc_dir = self._account_dir(UUID(session.account_id))
             (acc_dir / "db").mkdir(parents=True, exist_ok=True)
             (acc_dir / "files").mkdir(parents=True, exist_ok=True)
-            self._backend.send(
-                session.client_id,
-                {
-                    "@type": "setTdlibParameters",
-                    "use_test_dc": False,
-                    "database_directory": str(acc_dir / "db"),
-                    "files_directory": str(acc_dir / "files"),
-                    "database_encryption_key": key_b64,
-                    "use_file_database": True,
-                    "use_chat_info_database": True,
-                    "use_message_database": True,
-                    "use_secret_chats": False,
-                    "api_id": self._settings.telegram_api_id,
-                    "api_hash": self._settings.telegram_api_hash,
-                    "system_language_code": "id",
-                    "device_model": "Rajahemat Server",
-                    "application_version": "1.0.0",
-                },
-            )
+            try:
+                await self._send_on_client(
+                    session.client_id,
+                    {
+                        "@type": "setTdlibParameters",
+                        "use_test_dc": False,
+                        "database_directory": str(acc_dir / "db"),
+                        "files_directory": str(acc_dir / "files"),
+                        "database_encryption_key": key_b64,
+                        "use_file_database": True,
+                        "use_chat_info_database": True,
+                        "use_message_database": True,
+                        "use_secret_chats": False,
+                        "api_id": self._settings.telegram_api_id,
+                        "api_hash": self._settings.telegram_api_hash,
+                        "system_language_code": "id",
+                        "device_model": "Rajahemat Server",
+                        "application_version": "1.0.0",
+                    },
+                )
+            except TdLibRequestError as exc:
+                logger.error(
+                    "setTdlibParameters failed",
+                    extra={
+                        "context": {
+                            "account_id": session.account_id,
+                            "error_code": exc.mapped.error_code,
+                        }
+                    },
+                )
+                session.auth_status = "error"
+                session._auth_event.set()
             return
 
         new_status = _TDLIB_AUTH_STATE_MAP.get(td_type, "error")
 
-        # Unexpected drop from ready (not initiated by disconnect/logout) => session revoked.
         if (
             prev_status == "ready"
             and td_type in ("authorizationStateWaitPhoneNumber", "authorizationStateClosed")
@@ -303,11 +353,11 @@ class ClientManager:
         ):
             new_status = "revoked"
 
-        session.auth_status = new_status
-
+        # Fetch getMe BEFORE transitioning session.auth_status to "ready" so callers never observe
+        # auth_status=="ready" with telegram_user_id=None.
         if new_status == "ready":
             try:
-                me = await self.send_request(UUID(session.account_id), {"@type": "getMe"})
+                me = await self._send_on_client(session.client_id, {"@type": "getMe"})
                 session.telegram_user_id = int(me["id"])
                 usernames = me.get("usernames") or {}
                 session.username = usernames.get("editable_username") or me.get("username")
@@ -317,6 +367,7 @@ class ClientManager:
                     extra={"context": {"account_id": session.account_id, "error": type(exc).__name__}},
                 )
 
+        session.auth_status = new_status
         session._auth_event.set()
 
         if new_status != prev_status and new_status in ("ready", "revoked", "disconnected", "error"):
@@ -330,17 +381,13 @@ class ClientManager:
                 },
             )
 
-    async def send_request(
+    async def _send_on_client(
         self,
-        account_id: UUID,
+        client_id: int,
         query: dict[str, Any],
         timeout: float | None = None,
     ) -> dict[str, Any]:
         loop = self._ensure_loop()
-        session = self._sessions.get(str(account_id))
-        if session is None:
-            raise AccountNotConnectedError(f"Account {account_id} is not connected")
-
         extra = uuid4().hex
         req = dict(query)
         req["@extra"] = extra
@@ -350,7 +397,7 @@ class ClientManager:
             self._pending[extra] = (loop, fut)
 
         try:
-            self._backend.send(session.client_id, req)
+            self._backend.send(client_id, req)
             result = await asyncio.wait_for(
                 fut, timeout=timeout or self._settings.request_timeout_seconds
             )
@@ -364,6 +411,30 @@ class ClientManager:
                 int(result.get("code", 0)), str(result.get("message", "Unknown TDLib error"))
             )
         return result
+
+    async def send_request(
+        self,
+        account_id: UUID,
+        query: dict[str, Any],
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        session = self._sessions.get(str(account_id))
+        if session is None:
+            raise AccountNotConnectedError(f"Account {account_id} is not connected")
+        return await self._send_on_client(session.client_id, query, timeout=timeout)
+
+    async def _close_existing_session(self, session: AccountSessionState) -> None:
+        acc_str = session.account_id
+        self._expected_close.add(acc_str)
+        try:
+            await self._send_on_client(session.client_id, {"@type": "close"}, timeout=3.0)
+            await asyncio.wait_for(session._closed_event.wait(), timeout=2.0)
+        except Exception:
+            pass
+        finally:
+            self._client_to_account.pop(session.client_id, None)
+            if self._sessions.get(acc_str) is session:
+                self._sessions.pop(acc_str, None)
 
     async def _wait_for_auth_transition(
         self, session: AccountSessionState, previous: str, timeout: float = 5.0
@@ -386,8 +457,10 @@ class ClientManager:
         self._ensure_loop()
         acc_str = str(account_id)
         existing = self._sessions.get(acc_str)
-        if existing is not None and existing.auth_status not in ("disconnected", "revoked", "error"):
-            return existing
+        if existing is not None:
+            if existing.auth_status not in ("disconnected", "revoked", "error"):
+                return existing
+            await self._close_existing_session(existing)
 
         acc_dir = self._account_dir(account_id)
         (acc_dir / "db").mkdir(parents=True, exist_ok=True)
@@ -443,13 +516,10 @@ class ClientManager:
         session = self._sessions.get(acc_str)
         if session is None:
             return True
-        self._expected_close.add(acc_str)
         try:
-            await self.send_request(account_id, {"@type": "close"})
+            await self._close_existing_session(session)
         finally:
             self._encryption_keys.pop(acc_str, None)
-            self._client_to_account.pop(session.client_id, None)
-            self._sessions.pop(acc_str, None)
         return True
 
     async def logout_account(self, account_id: UUID) -> bool:
@@ -458,7 +528,11 @@ class ClientManager:
         self._expected_close.add(acc_str)
         try:
             if session is not None:
-                await self.send_request(account_id, {"@type": "logOut"})
+                await self._send_on_client(session.client_id, {"@type": "logOut"})
+                try:
+                    await asyncio.wait_for(session._closed_event.wait(), timeout=2.0)
+                except TimeoutError:
+                    pass
         finally:
             self._encryption_keys.pop(acc_str, None)
             if session is not None:

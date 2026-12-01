@@ -68,7 +68,10 @@ def test_reconcile_confirmed_sent_requires_sender_topic_window_and_caption(
     )
     assert inconclusive.status_code == 200
     assert inconclusive.json() == {"evidence": "inconclusive", "sent_message_id": None}
-    assert fake_backend.last_query("getChatHistory")["limit"] == 100
+    assert any(
+        q.get("@type") == "getChatHistory" and q.get("limit") == 100
+        for _, q in fake_backend.queries
+    )
 
     # Now add the genuine published message
     fake_backend.seed_history_messages(

@@ -1,20 +1,24 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import logging
 import mimetypes
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.client_manager import (
     AccountNotConnectedError,
     ClientManager,
     TdLibRequestError,
+    extract_message_topic_id,
 )
 from app.config import Settings, get_settings
-from app.logging_utils import configure_json_logging
+from app.logging_utils import configure_json_logging, redact_sensitive
 from app.schemas import (
     AuthStateResponse,
     CancelScheduledRequest,
@@ -35,11 +39,15 @@ from app.schemas import (
     ReconcileResponse,
     ResolveStoreBotRequest,
     ResolveStoreBotResponse,
+    ScheduledMessagesResponse,
+    ScheduledMessageSummary,
     VerifyMessageResponse,
 )
 from app.security import verify_internal_token
 from app.tdlib_backend import CtypesTdJsonBackend, TdJsonBackend
 from app.webhook import WebhookDispatcher
+
+logger = logging.getLogger("tdlib_service.api")
 
 
 def create_app(
@@ -66,6 +74,16 @@ def create_app(
     app.state.manager = manager
     app.state.settings = cfg
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        sanitized_errors = redact_sensitive(exc.errors())
+        return JSONResponse(
+            status_code=422,
+            content={"detail": sanitized_errors},
+        )
+
     def require_internal_token(
         x_internal_token: str | None = Header(default=None, alias="X-Internal-Token"),
     ) -> None:
@@ -78,6 +96,11 @@ def create_app(
     def _handle_manager_error(exc: Exception) -> HTTPException:
         if isinstance(exc, AccountNotConnectedError):
             return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+        if isinstance(exc, TimeoutError):
+            return HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="TDLib request timed out",
+            )
         if isinstance(exc, TdLibRequestError):
             return HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -87,7 +110,74 @@ def create_app(
                     "error_detail": exc.mapped.error_detail,
                 },
             )
-        return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Internal error")
+        logger.error(
+            "unexpected internal error",
+            extra={"context": {"error_type": type(exc).__name__}},
+        )
+        return HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Internal error"
+        )
+
+    async def _resolve_can_be_forwarded(
+        account_id: UUID, chat_id: int, msg: dict[str, Any]
+    ) -> bool:
+        if "can_be_forwarded" in msg:
+            return bool(msg["can_be_forwarded"])
+        try:
+            props = await manager.send_request(
+                account_id,
+                {
+                    "@type": "getMessageProperties",
+                    "chat_id": chat_id,
+                    "message_id": int(msg["id"]),
+                },
+            )
+            return bool(props.get("can_be_forwarded", False))
+        except TdLibRequestError:
+            return False
+
+    async def _fetch_chat_history(
+        account_id: UUID,
+        chat_id: int,
+        limit: int,
+        from_message_id: int = 0,
+        max_pages: int = 10,
+    ) -> list[dict[str, Any]]:
+        collected: list[dict[str, Any]] = []
+        seen_ids: set[int] = set()
+        cursor = from_message_id
+        for _ in range(max_pages):
+            remaining = limit - len(collected)
+            if remaining <= 0:
+                break
+            res = await manager.send_request(
+                account_id,
+                {
+                    "@type": "getChatHistory",
+                    "chat_id": chat_id,
+                    "from_message_id": cursor,
+                    "offset": 0,
+                    "limit": remaining,
+                    "only_local": False,
+                },
+            )
+            batch = [m for m in (res.get("messages") or []) if m and "id" in m]
+            if not batch:
+                break
+            added = 0
+            for m in batch:
+                mid = int(m["id"])
+                if mid not in seen_ids:
+                    seen_ids.add(mid)
+                    collected.append(m)
+                    added += 1
+            if added == 0:
+                break
+            oldest_id = int(batch[-1]["id"])
+            if oldest_id == cursor:
+                break
+            cursor = oldest_id
+        return collected[:limit]
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -165,16 +255,22 @@ def create_app(
         dependencies=[Depends(require_internal_token)],
     )
     async def disconnect_account(account_id: UUID) -> dict[str, bool]:
-        disconnected = await manager.disconnect_account(account_id)
-        return {"disconnected": disconnected}
+        try:
+            disconnected = await manager.disconnect_account(account_id)
+            return {"disconnected": disconnected}
+        except Exception as exc:
+            raise _handle_manager_error(exc) from exc
 
     @app.post(
         "/accounts/{account_id}/logout",
         dependencies=[Depends(require_internal_token)],
     )
     async def logout_account(account_id: UUID) -> dict[str, bool]:
-        logged_out = await manager.logout_account(account_id)
-        return {"logged_out": logged_out}
+        try:
+            logged_out = await manager.logout_account(account_id)
+            return {"logged_out": logged_out}
+        except Exception as exc:
+            raise _handle_manager_error(exc) from exc
 
     @app.get(
         "/accounts/{account_id}/chats",
@@ -187,6 +283,15 @@ def create_app(
         limit: int = Query(default=100, ge=1, le=500),
     ) -> ChatsResponse:
         try:
+            try:
+                await manager.send_request(
+                    account_id, {"@type": "loadChats", "limit": limit}
+                )
+            except TdLibRequestError as exc:
+                # TDLib returns 404 when all chats have already been loaded.
+                if exc.code != 404:
+                    raise
+
             chats_res = await manager.send_request(
                 account_id, {"@type": "getChats", "limit": limit}
             )
@@ -197,6 +302,10 @@ def create_app(
                 chat = await manager.send_request(
                     account_id, {"@type": "getChat", "chat_id": int(cid)}
                 )
+                title = str(chat.get("title", ""))
+                if q_lower and q_lower not in title.lower():
+                    continue
+
                 ctype_obj = chat.get("type") or {}
                 ctype = ctype_obj.get("@type", "")
 
@@ -218,10 +327,6 @@ def create_app(
                     is_forum = bool(sg.get("is_forum", False))
                     chat_kind = "supergroup"
                 else:
-                    continue
-
-                title = str(chat.get("title", ""))
-                if q_lower and q_lower not in title.lower():
                     continue
 
                 perms = chat.get("permissions") or {}
@@ -262,6 +367,7 @@ def create_app(
                     "query": query,
                     "offset_date": 0,
                     "offset_message_id": 0,
+                    "offset_forum_topic_id": 0,
                     "offset_message_thread_id": 0,
                     "limit": limit,
                 },
@@ -269,9 +375,12 @@ def create_app(
             topics: list[ForumTopicSummary] = []
             for item in res.get("topics", []):
                 info = item.get("info") or {}
+                raw_topic_id = info.get("forum_topic_id") or info.get("message_thread_id")
+                if raw_topic_id is None:
+                    continue
                 topics.append(
                     ForumTopicSummary(
-                        topic_id=int(info["message_thread_id"]),
+                        topic_id=int(raw_topic_id),
                         title=str(info.get("name", "")),
                         is_closed=bool(info.get("is_closed", False)),
                     )
@@ -311,19 +420,11 @@ def create_app(
         from_message_id: int = Query(default=0),
     ) -> MessagesResponse:
         try:
-            res = await manager.send_request(
-                account_id,
-                {
-                    "@type": "getChatHistory",
-                    "chat_id": chat_id,
-                    "from_message_id": from_message_id,
-                    "offset": 0,
-                    "limit": limit,
-                    "only_local": False,
-                },
+            raw_msgs = await _fetch_chat_history(
+                account_id, chat_id, limit=limit, from_message_id=from_message_id
             )
             items: list[PhotoMessageSummary] = []
-            for msg in res.get("messages", []):
+            for msg in raw_msgs:
                 content = msg.get("content") or {}
                 if content.get("@type") != "messagePhoto":
                     continue
@@ -334,12 +435,13 @@ def create_app(
                 largest = sizes[-1].get("photo") or {}
                 photo_file_id = int(largest["id"])
                 caption_obj = content.get("caption") or {}
+                can_forward = await _resolve_can_be_forwarded(account_id, chat_id, msg)
                 items.append(
                     PhotoMessageSummary(
                         message_id=int(msg["id"]),
                         date_utc=int(msg.get("date", 0)),
                         caption=str(caption_obj.get("text", "")),
-                        can_be_forwarded=bool(msg.get("can_be_forwarded", True)),
+                        can_be_forwarded=can_forward,
                         photo_file_id=photo_file_id,
                     )
                 )
@@ -361,9 +463,10 @@ def create_app(
                 {"@type": "getMessage", "chat_id": chat_id, "message_id": message_id},
             )
             content = msg.get("content") or {}
+            can_forward = await _resolve_can_be_forwarded(account_id, chat_id, msg)
             return VerifyMessageResponse(
                 exists=True,
-                can_be_forwarded=bool(msg.get("can_be_forwarded", True)),
+                can_be_forwarded=can_forward,
                 has_photo=content.get("@type") == "messagePhoto",
             )
         except TdLibRequestError as exc:
@@ -408,6 +511,35 @@ def create_app(
         except Exception as exc:
             raise _handle_manager_error(exc) from exc
 
+    @app.get(
+        "/accounts/{account_id}/chats/{chat_id}/scheduled",
+        response_model=ScheduledMessagesResponse,
+        dependencies=[Depends(require_internal_token)],
+    )
+    async def list_scheduled_messages(
+        account_id: UUID, chat_id: int
+    ) -> ScheduledMessagesResponse:
+        try:
+            res = await manager.send_request(
+                account_id,
+                {"@type": "getChatScheduledMessages", "chat_id": chat_id},
+            )
+            items = [
+                ScheduledMessageSummary(
+                    message_id=int(m["id"]),
+                    date_utc=int(
+                        (m.get("scheduling_state") or {}).get("send_date")
+                        or m.get("date", 0)
+                    ),
+                    topic_id=extract_message_topic_id(m),
+                )
+                for m in (res.get("messages") or [])
+                if m and "id" in m
+            ]
+            return ScheduledMessagesResponse(messages=items)
+        except Exception as exc:
+            raise _handle_manager_error(exc) from exc
+
     @app.post(
         "/accounts/{account_id}/forward",
         response_model=ForwardResponse,
@@ -431,6 +563,11 @@ def create_app(
             "remove_caption": False,
         }
         if body.topic_id is not None:
+            # Support both modern TDLib (`topic_id`) and legacy (`message_thread_id`).
+            query["topic_id"] = {
+                "@type": "messageTopicForum",
+                "forum_topic_id": body.topic_id,
+            }
             query["message_thread_id"] = body.topic_id
 
         try:
@@ -445,10 +582,13 @@ def create_app(
                 )
             msg_id = int(first["id"])
             is_scheduled = first.get("scheduling_state") is not None
+            is_confirmed_server_id = first.get("sending_state") is None
             return ForwardResponse(
                 accepted=True,
                 temp_message_id=msg_id,
-                scheduled_message_id=msg_id if is_scheduled else None,
+                scheduled_message_id=(
+                    msg_id if (is_scheduled and is_confirmed_server_id) else None
+                ),
             )
         except TdLibRequestError as exc:
             return ForwardResponse(
@@ -468,6 +608,7 @@ def create_app(
     async def cancel_scheduled_message(
         account_id: UUID, body: CancelScheduledRequest
     ) -> CancelScheduledResponse:
+        marked = False
         try:
             sched_res = await manager.send_request(
                 account_id,
@@ -484,6 +625,7 @@ def create_app(
             manager.mark_client_initiated_cancel(
                 account_id, body.chat_id, body.scheduled_message_id
             )
+            marked = True
             await manager.send_request(
                 account_id,
                 {
@@ -497,12 +639,20 @@ def create_app(
                 cancelled=True, already_missing=False, error_code=None
             )
         except TdLibRequestError as exc:
+            if marked:
+                manager.unmark_client_initiated_cancel(
+                    account_id, body.chat_id, body.scheduled_message_id
+                )
             return CancelScheduledResponse(
                 cancelled=False,
                 already_missing=False,
                 error_code=exc.mapped.error_code,
             )
         except Exception as exc:
+            if marked:
+                manager.unmark_client_initiated_cancel(
+                    account_id, body.chat_id, body.scheduled_message_id
+                )
             raise _handle_manager_error(exc) from exc
 
     @app.post(
@@ -530,28 +680,18 @@ def create_app(
                     )
 
             limit = min(max(body.history_limit, 1), 100)
-            hist_res = await manager.send_request(
-                account_id,
-                {
-                    "@type": "getChatHistory",
-                    "chat_id": body.chat_id,
-                    "from_message_id": 0,
-                    "offset": 0,
-                    "limit": limit,
-                    "only_local": False,
-                },
-            )
+            history_msgs = await _fetch_chat_history(account_id, body.chat_id, limit=limit)
             prefix_norm = " ".join(body.source_caption_prefix.split()).lower()
             window_start = body.expected_after_utc - 60
             window_end = body.expected_after_utc + 300
 
-            for msg in hist_res.get("messages") or []:
-                if not msg:
-                    continue
+            for msg in history_msgs:
                 sender = msg.get("sender_id") or {}
+                raw_uid = sender.get("user_id")
                 if (
                     sender.get("@type") != "messageSenderUser"
-                    or int(sender.get("user_id", 0)) != body.sender_user_id
+                    or raw_uid is None
+                    or int(raw_uid) != body.sender_user_id
                 ):
                     continue
 
@@ -559,18 +699,25 @@ def create_app(
                 if not (window_start <= msg_date <= window_end):
                     continue
 
+                msg_topic_id = extract_message_topic_id(msg)
                 if body.topic_id is not None:
-                    if int(msg.get("message_thread_id") or 0) != body.topic_id:
+                    if msg_topic_id != body.topic_id:
+                        continue
+                else:
+                    if msg_topic_id is not None:
                         continue
 
                 content = msg.get("content") or {}
                 if content.get("@type") != "messagePhoto":
                     continue
 
+                caption_text = str((content.get("caption") or {}).get("text", ""))
+                caption_norm = " ".join(caption_text.split()).lower()
                 if prefix_norm:
-                    caption_text = str((content.get("caption") or {}).get("text", ""))
-                    caption_norm = " ".join(caption_text.split()).lower()
                     if prefix_norm not in caption_norm:
+                        continue
+                else:
+                    if caption_norm != "":
                         continue
 
                 return ReconcileResponse(

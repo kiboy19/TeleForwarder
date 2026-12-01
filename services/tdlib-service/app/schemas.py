@@ -111,8 +111,18 @@ class ReconcileRequest(BaseModel):
     scheduled_message_id: int | None = None
     expected_after_utc: int
     source_caption_prefix: str = ""
-    sender_user_id: int
+    sender_user_id: int = Field(gt=0)
     history_limit: int = Field(default=50, ge=1, le=100)
+
+
+class ScheduledMessageSummary(BaseModel):
+    message_id: int
+    date_utc: int
+    topic_id: int | None = None
+
+
+class ScheduledMessagesResponse(BaseModel):
+    messages: list[ScheduledMessageSummary]
 
 
 class ReconcileResponse(BaseModel):

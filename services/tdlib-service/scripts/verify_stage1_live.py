@@ -147,6 +147,21 @@ def main() -> int:
         print("Scheduled forward response:", fwd_sched)
 
         sched_id = fwd_sched.get("scheduled_message_id")
+        if not sched_id and fwd_sched.get("accepted"):
+            # Wait briefly for TDLib to assign the server-confirmed scheduled_message_id
+            for _ in range(5):
+                time.sleep(1.5)
+                sched_list = client.get(
+                    f"/accounts/{account_id}/chats/{target_chat['chat_id']}/scheduled"
+                ).json()["messages"]
+                matched = [
+                    m for m in sched_list if abs(m["date_utc"] - sched_ts) <= 5
+                ]
+                if matched:
+                    sched_id = matched[-1]["message_id"]
+                    break
+            print("Resolved server scheduled_message_id:", sched_id)
+
         if sched_id:
             time.sleep(2)
             rec = client.post(

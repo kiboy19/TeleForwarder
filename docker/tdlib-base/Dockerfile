@@ -5,9 +5,9 @@
 
 FROM debian:bookworm-slim AS builder
 
-# Pin a modern TDLib 1.8.x commit supporting getForumTopics, message_thread_id,
-# and scheduled messages. Lock to exact commit SHA after Stage-1 live check on VPS.
-ARG TDLIB_REF=master
+# Pinned TDLib commit SHA (supports MessageTopic / forum_topic_id, getMessageProperties,
+# and scheduled messages). Update only after re-running Stage-1 live verification.
+ARG TDLIB_COMMIT=d18edaa2992e9caf2968d44b5fb8bec52ebd1e66
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -19,8 +19,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /src
-RUN git clone --depth 1 --branch "${TDLIB_REF}" https://github.com/tdlib/td.git tdlib
+WORKDIR /src/tdlib
+RUN git init \
+    && git remote add origin https://github.com/tdlib/td.git \
+    && git fetch --depth 1 origin "${TDLIB_COMMIT}" \
+    && git checkout FETCH_HEAD
 
 WORKDIR /src/tdlib/build
 RUN cmake -DCMAKE_BUILD_TYPE=Release \

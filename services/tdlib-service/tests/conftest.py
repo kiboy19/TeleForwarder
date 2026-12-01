@@ -4,6 +4,8 @@ import asyncio
 import json
 from pathlib import Path
 import queue
+import threading
+import time
 from typing import Any
 from uuid import uuid4
 
@@ -27,6 +29,13 @@ class FakeTdBackend:
         self._next_temp_msg_id = 500_000
         self._photo_file = tmp_path / "sample_promo.jpg"
         self._photo_file.write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIFfakejpgbytes")
+        self.use_modern_tdlib_schema: bool = False
+        self.protected_message_ids: set[int] = set()
+        self.get_me_delay_seconds: float = 0.0
+        self.return_pending_sending_state: bool = False
+        self.fail_next_set_params: tuple[int, str] | None = None
+        self.history_page_size: int | None = None
+        self.drop_next_query_type: str | None = None
 
     def create_client_id(self) -> int:
         cid = self._next_client_id
@@ -107,7 +116,16 @@ class FakeTdBackend:
         qtype = query.get("@type")
         extra = query.get("@extra")
 
+        if self.drop_next_query_type and qtype == self.drop_next_query_type:
+            self.drop_next_query_type = None
+            return
+
         if qtype == "setTdlibParameters":
+            if self.fail_next_set_params is not None:
+                code, msg = self.fail_next_set_params
+                self.fail_next_set_params = None
+                self._reply(client_id, extra, {"@type": "error", "code": code, "message": msg})
+                return
             self._reply(client_id, extra, {"@type": "ok"})
             self.push_update(
                 client_id,
@@ -152,15 +170,20 @@ class FakeTdBackend:
             return
 
         if qtype == "getMe":
-            self._reply(
-                client_id,
-                extra,
-                {
-                    "@type": "user",
-                    "id": 900000 + client_id,
-                    "usernames": {"editable_username": f"rajahemat_acc_{client_id}"},
-                },
-            )
+            payload = {
+                "@type": "user",
+                "id": 900000 + client_id,
+                "usernames": {"editable_username": f"rajahemat_acc_{client_id}"},
+            }
+            if self.get_me_delay_seconds > 0:
+                delay = self.get_me_delay_seconds
+                threading.Timer(delay, self._reply, args=(client_id, extra, payload)).start()
+            else:
+                self._reply(client_id, extra, payload)
+            return
+
+        if qtype == "loadChats":
+            self._reply(client_id, extra, {"@type": "ok"})
             return
 
         if qtype in ("close", "logOut"):
@@ -245,20 +268,33 @@ class FakeTdBackend:
             return
 
         if qtype == "getForumTopics":
+            if self.use_modern_tdlib_schema:
+                topic_info = {
+                    "forum_topic_id": 4294967296,
+                    "name": "Lapak Promo",
+                    "is_closed": False,
+                }
+            else:
+                topic_info = {
+                    "message_thread_id": 4294967296,
+                    "name": "Lapak Promo",
+                    "is_closed": False,
+                }
+            self._reply(
+                client_id,
+                extra,
+                {"@type": "forumTopics", "topics": [{"info": topic_info}]},
+            )
+            return
+
+        if qtype == "getMessageProperties":
+            mid = int(query["message_id"])
             self._reply(
                 client_id,
                 extra,
                 {
-                    "@type": "forumTopics",
-                    "topics": [
-                        {
-                            "info": {
-                                "message_thread_id": 4294967296,
-                                "name": "Lapak Promo",
-                                "is_closed": False,
-                            }
-                        }
-                    ],
+                    "@type": "messageProperties",
+                    "can_be_forwarded": mid not in self.protected_message_ids,
                 },
             )
             return
@@ -279,68 +315,72 @@ class FakeTdBackend:
         if qtype == "getChatHistory":
             cid = query["chat_id"]
             if cid == 777000123456:
-                self._reply(
-                    client_id,
-                    extra,
-                    {
-                        "@type": "messages",
-                        "messages": [
-                            {
-                                "@type": "message",
-                                "id": 900719925474099,
-                                "chat_id": cid,
-                                "date": 1_800_000_000,
-                                "can_be_forwarded": True,
-                                "content": {
-                                    "@type": "messagePhoto",
-                                    "caption": {
-                                        "@type": "formattedText",
-                                        "text": "PROMO RAJAHEMAT DISKON 50%",
-                                    },
-                                    "photo": {
-                                        "sizes": [
-                                            {"photo": {"id": 55000}},
-                                            {"photo": {"id": 55001}},
-                                        ]
-                                    },
-                                },
-                            },
-                            {
-                                "@type": "message",
-                                "id": 900719925474098,
-                                "chat_id": cid,
-                                "date": 1_799_999_900,
-                                "can_be_forwarded": True,
-                                "content": {
-                                    "@type": "messageText",
-                                    "text": {"text": "Teks biasa tanpa foto"},
-                                },
-                            },
-                        ],
+                from_mid = int(query.get("from_message_id", 0))
+                photo_msg: dict[str, Any] = {
+                    "@type": "message",
+                    "id": 900719925474099,
+                    "chat_id": cid,
+                    "date": 1_800_000_000,
+                    "content": {
+                        "@type": "messagePhoto",
+                        "caption": {
+                            "@type": "formattedText",
+                            "text": "PROMO RAJAHEMAT DISKON 50%",
+                        },
+                        "photo": {
+                            "sizes": [
+                                {"photo": {"id": 55000}},
+                                {"photo": {"id": 55001}},
+                            ]
+                        },
                     },
-                )
+                }
+                if not self.use_modern_tdlib_schema:
+                    photo_msg["can_be_forwarded"] = 900719925474099 not in self.protected_message_ids
+                bot_msgs = [
+                    photo_msg,
+                    {
+                        "@type": "message",
+                        "id": 900719925474098,
+                        "chat_id": cid,
+                        "date": 1_799_999_900,
+                        "content": {
+                            "@type": "messageText",
+                            "text": {"text": "Teks biasa tanpa foto"},
+                        },
+                    },
+                ]
+                if from_mid > 0:
+                    bot_msgs = [m for m in bot_msgs if int(m["id"]) < from_mid]
+                self._reply(client_id, extra, {"@type": "messages", "messages": bot_msgs})
             else:
                 limit = int(query.get("limit", 50))
+                if self.history_page_size is not None:
+                    limit = min(limit, self.history_page_size)
+                from_mid = int(query.get("from_message_id", 0))
+                ordered = list(reversed(self._history.get(cid, [])))
+                if from_mid > 0:
+                    ordered = [m for m in ordered if int(m["id"]) < from_mid]
                 self._reply(
                     client_id,
                     extra,
-                    {"@type": "messages", "messages": list(reversed(self._history.get(cid, [])))[:limit]},
+                    {"@type": "messages", "messages": ordered[:limit]},
                 )
             return
 
         if qtype == "getMessage":
             if query["message_id"] == 900719925474099:
-                self._reply(
-                    client_id,
-                    extra,
-                    {
-                        "@type": "message",
-                        "id": 900719925474099,
-                        "chat_id": query["chat_id"],
-                        "can_be_forwarded": True,
-                        "content": {"@type": "messagePhoto"},
-                    },
-                )
+                msg_payload: dict[str, Any] = {
+                    "@type": "message",
+                    "id": 900719925474099,
+                    "chat_id": query["chat_id"],
+                    "content": {"@type": "messagePhoto"},
+                }
+                if not self.use_modern_tdlib_schema:
+                    msg_payload["can_be_forwarded"] = (
+                        900719925474099 not in self.protected_message_ids
+                    )
+                self._reply(client_id, extra, msg_payload)
             else:
                 self._reply(
                     client_id,
@@ -380,6 +420,8 @@ class FakeTdBackend:
                 "chat_id": query["chat_id"],
                 "scheduling_state": sched,
             }
+            if self.return_pending_sending_state:
+                msg_obj["sending_state"] = {"@type": "messageSendingStatePending"}
             self._reply(client_id, extra, {"@type": "messages", "messages": [msg_obj]})
             return
 

@@ -15,15 +15,32 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "authorization",
         "api_hash",
         "telegram_api_hash",
+        "token",
+        "secret",
+        "webhook_secret",
+        "internal_token",
+        "cookie",
+        "set-cookie",
     }
 )
 
 
+def _loc_contains_sensitive(loc: Any) -> bool:
+    if not isinstance(loc, (list, tuple)):
+        return False
+    return any(isinstance(seg, str) and seg.lower() in SENSITIVE_KEYS for seg in loc)
+
+
 def redact_sensitive(value: Any) -> Any:
     if isinstance(value, dict):
+        is_pydantic_err = "loc" in value and ("input" in value or "ctx" in value)
+        redact_input = is_pydantic_err and _loc_contains_sensitive(value.get("loc"))
         result: dict[Any, Any] = {}
         for k, v in value.items():
-            if isinstance(k, str) and k.lower() in SENSITIVE_KEYS:
+            key_lower = k.lower() if isinstance(k, str) else ""
+            if key_lower in SENSITIVE_KEYS:
+                result[k] = "[REDACTED]"
+            elif redact_input and key_lower == "input":
                 result[k] = "[REDACTED]"
             else:
                 result[k] = redact_sensitive(v)
@@ -46,16 +63,21 @@ class JsonRedactingFormatter(logging.Formatter):
         context = getattr(record, "context", None)
         if context is not None:
             payload["context"] = redact_sensitive(context)
-        if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
+        if record.exc_info and record.exc_info[0] is not None:
+            # Record exception class name only to avoid leaking raw Pydantic/input values in traces.
+            payload["exception_type"] = record.exc_info[0].__name__
         return json.dumps(payload, default=str, ensure_ascii=False)
 
 
 def configure_json_logging(level: str = "INFO") -> logging.Logger:
-    logger = logging.getLogger("tdlib_service")
+    log_level = getattr(logging, level.upper(), logging.INFO)
     handler = logging.StreamHandler()
     handler.setFormatter(JsonRedactingFormatter())
-    logger.handlers = [handler]
-    logger.setLevel(getattr(logging, level.upper(), logging.INFO))
-    logger.propagate = False
-    return logger
+
+    for name in ("tdlib_service", "uvicorn.error", "uvicorn.access"):
+        log = logging.getLogger(name)
+        log.handlers = [handler]
+        log.setLevel(log_level)
+        log.propagate = False
+
+    return logging.getLogger("tdlib_service")
