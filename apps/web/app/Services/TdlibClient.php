@@ -1,0 +1,217 @@
+<?php
+
+namespace App\Services;
+
+use App\Exceptions\TdlibServiceException;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
+
+class TdlibClient
+{
+    private function http(bool $withToken = true): PendingRequest
+    {
+        $req = Http::baseUrl((string) config('rajahemat.tdlib_base_url'))
+            ->timeout((int) config('rajahemat.tdlib_timeout_seconds', 20))
+            ->acceptJson();
+
+        if ($withToken) {
+            $req = $req->withHeaders([
+                'X-Internal-Token' => (string) config('rajahemat.tdlib_internal_token'),
+            ]);
+        }
+
+        return $req;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function parseJson(Response $response): array
+    {
+        if ($response->successful()) {
+            return (array) $response->json();
+        }
+
+        $detail = $response->json('detail');
+        if (is_array($detail)) {
+            $code = (string) ($detail['error_code'] ?? 'TDLIB_HTTP_ERROR');
+            $msg = (string) ($detail['error_detail'] ?? 'Permintaan ke layanan Telegram gagal.');
+            $retry = isset($detail['retry_after_seconds']) ? (int) $detail['retry_after_seconds'] : null;
+
+            throw new TdlibServiceException($code, $msg, $response->status(), $retry);
+        }
+
+        throw new TdlibServiceException(
+            'TDLIB_HTTP_ERROR',
+            is_string($detail) ? $detail : 'Layanan Telegram mengembalikan kesalahan.',
+            $response->status()
+        );
+    }
+
+    /** @return array<string, mixed> */
+    public function health(): array
+    {
+        return $this->parseJson($this->http(withToken: false)->get('/health'));
+    }
+
+    /** @return array<string, mixed> */
+    public function connect(string $accountId, string $encryptionKeyB64): array
+    {
+        return $this->parseJson(
+            $this->http()->post("/accounts/{$accountId}/connect", [
+                'encryption_key_b64' => $encryptionKeyB64,
+            ])
+        );
+    }
+
+    /** @return array<string, mixed> */
+    public function submitPhone(string $accountId, string $phoneNumber): array
+    {
+        return $this->parseJson(
+            $this->http()->post("/accounts/{$accountId}/auth/phone", [
+                'phone_number' => $phoneNumber,
+            ])
+        );
+    }
+
+    /** @return array<string, mixed> */
+    public function submitCode(string $accountId, string $code): array
+    {
+        return $this->parseJson(
+            $this->http()->post("/accounts/{$accountId}/auth/code", [
+                'code' => $code,
+            ])
+        );
+    }
+
+    /** @return array<string, mixed> */
+    public function submitPassword(string $accountId, string $password): array
+    {
+        return $this->parseJson(
+            $this->http()->post("/accounts/{$accountId}/auth/password", [
+                'password' => $password,
+            ])
+        );
+    }
+
+    /** @return array<string, mixed> */
+    public function disconnect(string $accountId): array
+    {
+        return $this->parseJson($this->http()->post("/accounts/{$accountId}/disconnect"));
+    }
+
+    /** @return array<string, mixed> */
+    public function logout(string $accountId): array
+    {
+        return $this->parseJson($this->http()->post("/accounts/{$accountId}/logout"));
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public function listChats(string $accountId, string $query = '', int $limit = 100): array
+    {
+        $res = $this->parseJson(
+            $this->http()->get("/accounts/{$accountId}/chats", [
+                'query' => $query,
+                'limit' => $limit,
+            ])
+        );
+
+        return (array) ($res['chats'] ?? []);
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public function listTopics(string $accountId, int $chatId, string $query = '', int $limit = 100): array
+    {
+        $res = $this->parseJson(
+            $this->http()->get("/accounts/{$accountId}/chats/{$chatId}/topics", [
+                'query' => $query,
+                'limit' => $limit,
+            ])
+        );
+
+        return (array) ($res['topics'] ?? []);
+    }
+
+    /** @return array<string, mixed> */
+    public function resolveStoreBot(string $accountId, string $botUsername): array
+    {
+        return $this->parseJson(
+            $this->http()->post("/accounts/{$accountId}/store-bot/resolve", [
+                'bot_username' => $botUsername,
+            ])
+        );
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public function listMessages(string $accountId, int $chatId, int $limit = 30, int $fromMessageId = 0): array
+    {
+        $res = $this->parseJson(
+            $this->http()->get("/accounts/{$accountId}/chats/{$chatId}/messages", [
+                'limit' => $limit,
+                'from_message_id' => $fromMessageId,
+            ])
+        );
+
+        return (array) ($res['messages'] ?? []);
+    }
+
+    /** @return array<string, mixed> */
+    public function verifyMessage(string $accountId, int $chatId, int $messageId): array
+    {
+        return $this->parseJson(
+            $this->http()->get("/accounts/{$accountId}/chats/{$chatId}/messages/{$messageId}/verify")
+        );
+    }
+
+    public function downloadFile(string $accountId, int $fileId): Response
+    {
+        $response = $this->http()->get("/accounts/{$accountId}/files/{$fileId}/download");
+        if (! $response->successful()) {
+            $this->parseJson($response);
+        }
+
+        return $response;
+    }
+
+    /** @return array<string, mixed> */
+    public function forward(
+        string $accountId,
+        int $fromChatId,
+        int $messageId,
+        int $toChatId,
+        ?int $topicId = null,
+        ?int $scheduleDateUtc = null,
+        ?string $idempotencyRef = null,
+    ): array {
+        return $this->parseJson(
+            $this->http()->post("/accounts/{$accountId}/forward", [
+                'from_chat_id' => $fromChatId,
+                'message_id' => $messageId,
+                'to_chat_id' => $toChatId,
+                'topic_id' => $topicId,
+                'schedule_date_utc' => $scheduleDateUtc,
+                'idempotency_ref' => $idempotencyRef,
+            ])
+        );
+    }
+
+    /** @return array<string, mixed> */
+    public function cancelScheduled(string $accountId, int $chatId, int $scheduledMessageId): array
+    {
+        return $this->parseJson(
+            $this->http()->post("/accounts/{$accountId}/scheduled/cancel", [
+                'chat_id' => $chatId,
+                'scheduled_message_id' => $scheduledMessageId,
+            ])
+        );
+    }
+
+    /** @return array<string, mixed> */
+    public function reconcile(string $accountId, array $payload): array
+    {
+        return $this->parseJson(
+            $this->http()->post("/accounts/{$accountId}/reconcile", $payload)
+        );
+    }
+}
