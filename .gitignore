@@ -21,6 +21,15 @@ data/sessions/
 # Laravel / Node (Stage 2+)
 vendor/
 node_modules/
+apps/web/vendor/
+apps/web/node_modules/
+apps/web/.env
+apps/web/database/database.sqlite
+apps/web/public/build/
+apps/web/storage/framework/cache/*
+apps/web/storage/framework/sessions/*
+apps/web/storage/framework/views/*
+apps/web/storage/logs/*.log
 storage/app/private/previews/
 
 # OS / IDE
