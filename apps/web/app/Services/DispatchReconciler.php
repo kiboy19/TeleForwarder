@@ -14,19 +14,25 @@ class DispatchReconciler
 
     public function __construct(private readonly TdlibClient $tdlib) {}
 
-    public function reconcile(DispatchTarget $target, int $historyLimit = 50): DispatchTarget
+    public function reconcile(DispatchTarget $target, int $historyLimit = 50, bool $throwOnFailure = false): DispatchTarget
     {
         $target->loadMissing('dispatch.account');
         $dispatch = $target->dispatch;
         $account = $dispatch?->account;
 
-        if (
-            ! $dispatch
-            || ! $account
-            || $account->auth_status !== 'ready'
-            || ! $account->telegram_user_id
-            || in_array($target->status, self::TERMINAL_STATUSES, true)
-        ) {
+        if (in_array($target->status, self::TERMINAL_STATUSES, true)) {
+            return $target;
+        }
+
+        if (! $dispatch || ! $account || $account->auth_status !== 'ready' || ! $account->telegram_user_id) {
+            if ($throwOnFailure) {
+                throw new TdlibServiceException(
+                    'ACCOUNT_NOT_READY',
+                    'Akun pengirim belum berstatus Siap, sehingga Telegram tidak dapat diperiksa ulang saat ini.',
+                    422
+                );
+            }
+
             return $target;
         }
 
@@ -50,6 +56,10 @@ class DispatchReconciler
                 'error_code' => $e->errorCode,
             ]);
 
+            if ($throwOnFailure) {
+                throw $e;
+            }
+
             return $target;
         }
 
@@ -70,6 +80,8 @@ class DispatchReconciler
             if ($evidence === 'still_scheduled') {
                 $locked->update([
                     'status' => 'scheduled',
+                    'error_code' => null,
+                    'error_message' => null,
                     'last_reconciled_at' => $now,
                 ]);
                 if ($from !== 'scheduled') {

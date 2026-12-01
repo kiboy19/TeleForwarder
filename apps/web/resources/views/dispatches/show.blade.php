@@ -41,10 +41,14 @@
 
                 @if ($hasFailed)
                     <form method="POST" action="{{ route('dispatches.retry-failed', $dispatch) }}"
-                          onsubmit="return confirm('Buat pengiriman baru khusus untuk target yang berstatus Gagal?')">
+                          x-data="{ submitting: false }"
+                          @submit="if (submitting) { $event.preventDefault(); return; } if (!confirm('Buat pengiriman baru khusus untuk target yang berstatus Gagal?')) { $event.preventDefault(); return; } submitting = true;">
                         @csrf
-                        <button type="submit" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium">
-                            Coba Ulang Target Gagal
+                        <input type="hidden" name="idempotency_key" value="{{ $retryIdempotencyKey }}">
+                        <button type="submit" :disabled="submitting"
+                                class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-medium">
+                            <span x-show="!submitting">Coba Ulang Target Gagal</span>
+                            <span x-show="submitting" x-cloak>Memproses...</span>
                         </button>
                     </form>
                 @endif

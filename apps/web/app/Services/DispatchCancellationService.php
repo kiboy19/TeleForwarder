@@ -102,15 +102,21 @@ class DispatchCancellationService
             return $this->reconciler->reconcile($target, 50);
         }
 
-        return $target->refresh();
+        $errorCode = (string) ($res['error_code'] ?? 'CANCEL_FAILED');
+
+        throw new TdlibServiceException(
+            $errorCode,
+            "Telegram menolak pembatalan target {$target->target_name_snapshot} ({$errorCode}). Jadwal masih aktif di Telegram.",
+            502
+        );
     }
 
     /**
-     * @return array{cancelled: int, already_sent: int, needs_check: int}
+     * @return array{cancelled: int, already_sent: int, needs_check: int, errors: int}
      */
     public function cancelRemaining(Dispatch $dispatch): array
     {
-        $summary = ['cancelled' => 0, 'already_sent' => 0, 'needs_check' => 0];
+        $summary = ['cancelled' => 0, 'already_sent' => 0, 'needs_check' => 0, 'errors' => 0];
 
         $targets = $dispatch->targets()
             ->whereIn('status', ['pending', 'scheduled'])
@@ -127,7 +133,7 @@ class DispatchCancellationService
                     $summary['needs_check']++;
                 }
             } catch (TdlibServiceException) {
-                $summary['needs_check']++;
+                $summary['errors']++;
             }
         }
 

@@ -260,6 +260,7 @@ class ClientManager:
                 and msg.get("scheduling_state") is None
                 and content.get("@type") == "messagePhoto"
             ):
+                caption = (content.get("caption") or {}).get("text", "")
                 await self._webhook.emit(
                     "scheduled_message_published",
                     account_id,
@@ -268,6 +269,7 @@ class ClientManager:
                         "message_id": msg.get("id"),
                         "topic_id": extract_message_topic_id(msg),
                         "date_utc": msg.get("date"),
+                        "caption": caption,
                     },
                 )
         elif etype == "updateDeleteMessages":

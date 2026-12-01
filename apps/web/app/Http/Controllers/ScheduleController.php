@@ -52,6 +52,12 @@ class ScheduleController extends Controller
     {
         $summary = $this->cancellation->cancelRemaining($dispatch);
 
+        if ($summary['errors'] > 0) {
+            return back()->withErrors([
+                'cancel' => "Sebagian pembatalan gagal diproses ({$summary['errors']} target masih aktif di Telegram). Hasil lain: {$summary['cancelled']} dibatalkan, {$summary['already_sent']} sudah terkirim, {$summary['needs_check']} perlu dicek.",
+            ]);
+        }
+
         return back()->with(
             'status',
             "Hasil pembatalan: {$summary['cancelled']} dibatalkan, {$summary['already_sent']} sudah terkirim, {$summary['needs_check']} perlu dicek."

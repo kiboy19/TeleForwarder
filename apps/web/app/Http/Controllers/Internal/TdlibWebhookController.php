@@ -9,8 +9,10 @@ use App\Models\DispatchEvent;
 use App\Models\DispatchTarget;
 use App\Models\TelegramAccount;
 use App\Services\TelegramErrorPolicy;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -108,8 +110,23 @@ class TdlibWebhookController extends Controller
         });
     }
 
+    public static function earlySendCacheKey(string $accountId, int $chatId, int $oldMessageId): string
+    {
+        return "tdlib_early_send:{$accountId}:{$chatId}:{$oldMessageId}";
+    }
+
     /** @param array<string, mixed> $payload */
-    private function handleMessageSendSucceeded(string $accountId, array $payload): void
+    public function replayCachedSendEvent(string $accountId, string $event, array $payload): void
+    {
+        match ($event) {
+            'message_send_succeeded' => $this->handleMessageSendSucceeded($accountId, $payload, false),
+            'message_send_failed' => $this->handleMessageSendFailed($accountId, $payload, false),
+            default => null,
+        };
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function handleMessageSendSucceeded(string $accountId, array $payload, bool $cacheIfMissing = true): void
     {
         $chatId = isset($payload['chat_id']) ? (int) $payload['chat_id'] : null;
         $oldId = isset($payload['old_message_id']) ? (int) $payload['old_message_id'] : null;
@@ -120,21 +137,42 @@ class TdlibWebhookController extends Controller
             return;
         }
 
-        DB::transaction(function () use ($accountId, $chatId, $oldId, $newId, $isScheduled): void {
+        $matched = false;
+        $hasUnboundProcessing = false;
+
+        DB::transaction(function () use ($accountId, $chatId, $oldId, $newId, $isScheduled, &$matched, &$hasUnboundProcessing): void {
             $target = DispatchTarget::query()
                 ->select('dispatch_targets.*')
                 ->join('dispatches', 'dispatches.id', '=', 'dispatch_targets.dispatch_id')
                 ->where('dispatches.telegram_account_id', $accountId)
                 ->where('dispatch_targets.chat_id', $chatId)
                 ->where('dispatch_targets.temp_telegram_message_id', $oldId)
+                ->orderByDesc('dispatch_targets.id')
                 ->lockForUpdate()
                 ->first();
 
-            if (! $target || in_array($target->status, self::TERMINAL_TARGET_STATUSES, true)) {
+            if (! $target) {
+                $hasUnboundProcessing = true;
+
                 return;
             }
 
-            $now = now()->utc();
+            if (in_array($target->status, self::TERMINAL_TARGET_STATUSES, true)) {
+                $hasUnboundProcessing = DispatchTarget::query()
+                    ->join('dispatches', 'dispatches.id', '=', 'dispatch_targets.dispatch_id')
+                    ->where('dispatches.telegram_account_id', $accountId)
+                    ->where('dispatch_targets.chat_id', $chatId)
+                    ->where('dispatch_targets.status', 'processing')
+                    ->whereNull('dispatch_targets.temp_telegram_message_id')
+                    ->where('dispatch_targets.id', '>', $target->id)
+                    ->exists();
+                $matched = ! $hasUnboundProcessing;
+
+                return;
+            }
+
+            $matched = true;
+            $now = CarbonImmutable::now('UTC');
             $from = $target->status;
 
             if ($isScheduled) {
@@ -170,10 +208,18 @@ class TdlibWebhookController extends Controller
                 ]);
             }
         });
+
+        if (! $matched && $hasUnboundProcessing && $cacheIfMissing) {
+            Cache::put(
+                self::earlySendCacheKey($accountId, $chatId, $oldId),
+                ['event' => 'message_send_succeeded', 'payload' => $payload],
+                60
+            );
+        }
     }
 
     /** @param array<string, mixed> $payload */
-    private function handleMessageSendFailed(string $accountId, array $payload): void
+    private function handleMessageSendFailed(string $accountId, array $payload, bool $cacheIfMissing = true): void
     {
         $chatId = isset($payload['chat_id']) ? (int) $payload['chat_id'] : null;
         $oldId = isset($payload['old_message_id']) ? (int) $payload['old_message_id'] : null;
@@ -185,22 +231,42 @@ class TdlibWebhookController extends Controller
         }
 
         $cooldownToSchedule = null;
+        $matched = false;
+        $hasUnboundProcessing = false;
 
-        DB::transaction(function () use ($accountId, $chatId, $oldId, $errorCode, $retryAfter, &$cooldownToSchedule): void {
+        DB::transaction(function () use ($accountId, $chatId, $oldId, $errorCode, $retryAfter, &$cooldownToSchedule, &$matched, &$hasUnboundProcessing): void {
             $target = DispatchTarget::query()
                 ->select('dispatch_targets.*')
                 ->join('dispatches', 'dispatches.id', '=', 'dispatch_targets.dispatch_id')
                 ->where('dispatches.telegram_account_id', $accountId)
                 ->where('dispatch_targets.chat_id', $chatId)
                 ->where('dispatch_targets.temp_telegram_message_id', $oldId)
+                ->orderByDesc('dispatch_targets.id')
                 ->lockForUpdate()
                 ->first();
 
-            if (! $target || in_array($target->status, self::TERMINAL_TARGET_STATUSES, true)) {
+            if (! $target) {
+                $hasUnboundProcessing = true;
+
                 return;
             }
 
-            $now = now()->utc();
+            if (in_array($target->status, self::TERMINAL_TARGET_STATUSES, true)) {
+                $hasUnboundProcessing = DispatchTarget::query()
+                    ->join('dispatches', 'dispatches.id', '=', 'dispatch_targets.dispatch_id')
+                    ->where('dispatches.telegram_account_id', $accountId)
+                    ->where('dispatch_targets.chat_id', $chatId)
+                    ->where('dispatch_targets.status', 'processing')
+                    ->whereNull('dispatch_targets.temp_telegram_message_id')
+                    ->where('dispatch_targets.id', '>', $target->id)
+                    ->exists();
+                $matched = ! $hasUnboundProcessing;
+
+                return;
+            }
+
+            $matched = true;
+            $now = CarbonImmutable::now('UTC');
             $from = $target->status;
 
             if ($errorCode === 'FLOOD_WAIT') {
@@ -254,6 +320,14 @@ class TdlibWebhookController extends Controller
             }
         });
 
+        if (! $matched && $hasUnboundProcessing && $cacheIfMissing) {
+            Cache::put(
+                self::earlySendCacheKey($accountId, $chatId, $oldId),
+                ['event' => 'message_send_failed', 'payload' => $payload],
+                60
+            );
+        }
+
         if ($cooldownToSchedule !== null) {
             ProcessAccountQueueJob::dispatch($accountId)->delay($cooldownToSchedule);
         }
@@ -266,16 +340,21 @@ class TdlibWebhookController extends Controller
         $messageId = isset($payload['message_id']) ? (int) $payload['message_id'] : null;
         $topicId = isset($payload['topic_id']) && $payload['topic_id'] !== null ? (int) $payload['topic_id'] : null;
         $dateUtc = isset($payload['date_utc']) ? (int) $payload['date_utc'] : time();
+        $hasCaption = array_key_exists('caption', $payload) && is_string($payload['caption']);
+        $normalizedIncoming = $hasCaption ? $this->normalizeCaption((string) $payload['caption']) : null;
 
         if ($chatId === null || $messageId === null) {
             return;
         }
 
-        $windowStart = now()->utc()->setTimestamp($dateUtc)->subMinutes(5);
-        $windowEnd = now()->utc()->setTimestamp($dateUtc)->addMinutes(2);
+        $eventTime = CarbonImmutable::createFromTimestampUTC($dateUtc);
+        $windowStart = $eventTime->subMinutes(5);
+        $windowEnd = $eventTime->addMinutes(2);
 
-        DB::transaction(function () use ($accountId, $chatId, $topicId, $messageId, $windowStart, $windowEnd): void {
-            $target = DispatchTarget::query()
+        $targetsToReconcile = [];
+
+        DB::transaction(function () use ($accountId, $chatId, $topicId, $messageId, $windowStart, $windowEnd, $hasCaption, $normalizedIncoming, &$targetsToReconcile): void {
+            $candidates = DispatchTarget::query()
                 ->select('dispatch_targets.*')
                 ->join('dispatches', 'dispatches.id', '=', 'dispatch_targets.dispatch_id')
                 ->where('dispatches.telegram_account_id', $accountId)
@@ -284,15 +363,41 @@ class TdlibWebhookController extends Controller
                 ->where('dispatch_targets.status', 'scheduled')
                 ->whereBetween('dispatches.scheduled_for_utc', [$windowStart, $windowEnd])
                 ->orderBy('dispatches.scheduled_for_utc')
+                ->with('dispatch')
                 ->lockForUpdate()
-                ->first();
+                ->get();
 
-            if (! $target) {
+            if ($candidates->isEmpty()) {
                 return;
             }
 
-            $now = now()->utc();
-            $target->update([
+            if (! $hasCaption) {
+                $targetsToReconcile = $candidates->pluck('id')->all();
+
+                return;
+            }
+
+            $matchedTarget = null;
+            foreach ($candidates as $candidate) {
+                $expected = $this->normalizeCaption((string) ($candidate->dispatch?->source_caption_excerpt ?? ''));
+                if ($expected === '') {
+                    $targetsToReconcile[] = $candidate->id;
+
+                    continue;
+                }
+                $prefix = mb_substr($expected, 0, 60);
+                if ($normalizedIncoming !== null && str_starts_with($normalizedIncoming, $prefix)) {
+                    $matchedTarget = $candidate;
+                    break;
+                }
+            }
+
+            if (! $matchedTarget) {
+                return;
+            }
+
+            $now = CarbonImmutable::now('UTC');
+            $matchedTarget->update([
                 'status' => 'sent',
                 'sent_message_id' => $messageId,
                 'error_code' => null,
@@ -300,7 +405,7 @@ class TdlibWebhookController extends Controller
                 'completed_at' => $now,
             ]);
             DispatchEvent::create([
-                'dispatch_target_id' => $target->id,
+                'dispatch_target_id' => $matchedTarget->id,
                 'event_type' => 'sent_confirmed',
                 'from_status' => 'scheduled',
                 'to_status' => 'sent',
@@ -308,6 +413,15 @@ class TdlibWebhookController extends Controller
                 'created_at' => $now,
             ]);
         });
+
+        foreach ($targetsToReconcile as $targetId) {
+            ReconcileDispatchTargetJob::dispatch((int) $targetId, 50)->delay(2);
+        }
+    }
+
+    private function normalizeCaption(string $text): string
+    {
+        return mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $text)));
     }
 
     /** @param array<string, mixed> $payload */

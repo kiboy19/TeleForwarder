@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Exceptions\TdlibServiceException;
+use App\Http\Controllers\Internal\TdlibWebhookController;
 use App\Models\DispatchEvent;
 use App\Models\DispatchTarget;
 use App\Models\TelegramAccount;
@@ -26,6 +27,17 @@ class ProcessAccountQueueJob implements ShouldQueue
     {
         $lock = Cache::lock("tg_account:{$this->accountId}", 95);
         if (! $lock->get()) {
+            $account = TelegramAccount::query()->find($this->accountId);
+            if (
+                $account
+                && $account->archived_at === null
+                && $account->auth_status === 'ready'
+                && ! $account->is_queue_paused
+                && $account->dispatchTargets()->where('dispatch_targets.status', 'pending')->exists()
+            ) {
+                self::dispatch($this->accountId)->delay(2);
+            }
+
             return;
         }
 
@@ -114,7 +126,8 @@ class ProcessAccountQueueJob implements ShouldQueue
         try {
             $verify = $tdlib->verifyMessage($account->id, (int) $dispatch->source_chat_id, (int) $dispatch->source_message_id);
         } catch (TdlibServiceException $e) {
-            $this->markNeedsCheck($target, $e->errorCode, $policy->humanMessage($e->errorCode));
+            // Read-only verify never forwarded anything: mark failed (retryable via UR-09), never needs_check.
+            $this->markFailed($target, $e->errorCode, $e->getMessage() ?: $policy->humanMessage($e->errorCode));
             $this->scheduleNextIfPending($account, $dispatch->mode);
 
             return;
@@ -155,8 +168,13 @@ class ProcessAccountQueueJob implements ShouldQueue
                 idempotencyRef: "{$dispatch->idempotency_key}:{$target->id}",
             );
         } catch (TdlibServiceException $e) {
-            // Transport timeout or 503/504 after sending request -> mark needs_check, NEVER auto-retry.
-            $this->markNeedsCheck($target, $e->errorCode, $policy->humanMessage($e->errorCode));
+            if ($e->statusCode >= 400 && $e->statusCode < 500) {
+                // Definite pre-send HTTP 4xx rejection (e.g. 404 Account not connected): never forwarded.
+                $this->markFailed($target, $e->errorCode, $e->getMessage() ?: $policy->humanMessage($e->errorCode));
+            } else {
+                // Transport timeout or 5xx after sending request -> mark needs_check, NEVER auto-retry.
+                $this->markNeedsCheck($target, $e->errorCode, $policy->humanMessage($e->errorCode));
+            }
             $this->scheduleNextIfPending($account, $dispatch->mode);
 
             return;
@@ -184,6 +202,17 @@ class ProcessAccountQueueJob implements ShouldQueue
                 $target->update([
                     'temp_telegram_message_id' => $tempId,
                 ]);
+
+                if ($tempId !== null) {
+                    $early = Cache::pull(TdlibWebhookController::earlySendCacheKey($account->id, (int) $target->chat_id, $tempId));
+                    if (is_array($early) && isset($early['event'], $early['payload']) && is_array($early['payload'])) {
+                        app(TdlibWebhookController::class)->replayCachedSendEvent(
+                            $account->id,
+                            (string) $early['event'],
+                            $early['payload']
+                        );
+                    }
+                }
             }
 
             $this->scheduleNextIfPending($account, $dispatch->mode);
@@ -275,16 +304,23 @@ class ProcessAccountQueueJob implements ShouldQueue
 
     private function failSourceForDispatch(DispatchTarget $target, string $code, string $message): void
     {
-        $this->markFailed($target, $code, $message);
+        DB::transaction(function () use ($target, $code, $message): void {
+            $lockedTarget = DispatchTarget::query()->whereKey($target->id)->lockForUpdate()->first();
+            if ($lockedTarget && ! in_array($lockedTarget->status, ['sent', 'cancelled', 'failed'], true)) {
+                $this->markFailed($lockedTarget, $code, $message);
+            }
 
-        $siblings = DispatchTarget::query()
-            ->where('dispatch_id', $target->dispatch_id)
-            ->where('status', 'pending')
-            ->get();
+            $siblings = DispatchTarget::query()
+                ->where('dispatch_id', $target->dispatch_id)
+                ->where('id', '!=', $target->id)
+                ->where('status', 'pending')
+                ->lockForUpdate()
+                ->get();
 
-        foreach ($siblings as $sibling) {
-            $this->markFailed($sibling, $code, $message);
-        }
+            foreach ($siblings as $sibling) {
+                $this->markFailed($sibling, $code, $message);
+            }
+        });
     }
 
     private function markNeedsCheck(DispatchTarget $target, string $code, string $message): void

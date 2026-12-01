@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\TdlibServiceException;
+use App\Jobs\ProcessAccountQueueJob;
 use App\Models\DispatchEvent;
 use App\Models\TelegramAccount;
 use Illuminate\Support\Facades\DB;
@@ -148,6 +149,13 @@ class AccountService
             'is_queue_paused' => false,
             'pause_reason' => null,
         ]);
+
+        if (
+            $account->archived_at === null
+            && $account->dispatchTargets()->where('dispatch_targets.status', 'pending')->exists()
+        ) {
+            ProcessAccountQueueJob::dispatch($account->id);
+        }
 
         return $account->refresh();
     }

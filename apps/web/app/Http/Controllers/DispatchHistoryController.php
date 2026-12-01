@@ -11,6 +11,7 @@ use App\Models\TelegramAccount;
 use App\Services\DispatchReconciler;
 use App\Services\TdlibClient;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -89,13 +90,18 @@ class DispatchHistoryController extends Controller
             'hasPreview' => $hasPreview,
             'hasCancellable' => $dispatch->targets->contains(fn ($t) => in_array($t->status, ['pending', 'scheduled'], true)),
             'hasFailed' => $dispatch->targets->contains(fn ($t) => $t->status === 'failed'),
+            'retryIdempotencyKey' => (string) Str::uuid(),
             'tz' => (string) config('rajahemat.display_timezone', 'Asia/Jakarta'),
         ]);
     }
 
     public function recheck(DispatchTarget $target): RedirectResponse
     {
-        $updated = $this->reconciler->reconcile($target, historyLimit: 100);
+        try {
+            $updated = $this->reconciler->reconcile($target, historyLimit: 100, throwOnFailure: true);
+        } catch (TdlibServiceException $e) {
+            return back()->withErrors(['recheck' => $e->getMessage()]);
+        }
 
         $msg = match ($updated->status) {
             'sent' => "Terverifikasi! Pesan untuk {$updated->target_name_snapshot} ditemukan sudah terkirim.",
@@ -149,6 +155,20 @@ class DispatchHistoryController extends Controller
 
     public function retryFailed(Request $request, Dispatch $dispatch): RedirectResponse
     {
+        $validated = $request->validate([
+            'idempotency_key' => ['nullable', 'uuid'],
+        ]);
+        $idempotencyKey = (string) ($validated['idempotency_key'] ?? Str::uuid());
+
+        $existing = Dispatch::query()
+            ->where('idempotency_key', $idempotencyKey)
+            ->where('parent_dispatch_id', $dispatch->id)
+            ->first();
+        if ($existing) {
+            return redirect()->route('dispatches.show', $existing)
+                ->with('status', 'Percobaan ulang ini sudah dibuat sebelumnya.');
+        }
+
         $dispatch->load(['account', 'targets']);
         $account = $dispatch->account;
 
@@ -171,45 +191,58 @@ class DispatchHistoryController extends Controller
             return back()->withErrors(['retry' => 'Pesan promo sumber tidak lagi tersedia atau diproteksi dari penerusan.']);
         }
 
-        $retryDispatch = DB::transaction(function () use ($dispatch, $account, $failedTargets): Dispatch {
-            $now = now()->utc();
-            $child = Dispatch::create([
-                'idempotency_key' => (string) Str::uuid(),
-                'telegram_account_id' => $account->id,
-                'parent_dispatch_id' => $dispatch->id,
-                'source_chat_id' => $dispatch->source_chat_id,
-                'source_message_id' => $dispatch->source_message_id,
-                'source_message_date' => $dispatch->source_message_date,
-                'source_caption_excerpt' => $dispatch->source_caption_excerpt,
-                'source_preview_path' => $dispatch->source_preview_path,
-                'source_preview_expires_at' => $dispatch->source_preview_expires_at,
-                'mode' => 'immediate',
-                'scheduled_for_utc' => null,
-                'confirmed_at' => $now,
-            ]);
+        try {
+            $retryDispatch = DB::transaction(function () use ($dispatch, $account, $failedTargets, $idempotencyKey): Dispatch {
+                $now = CarbonImmutable::now('UTC');
+                $child = Dispatch::create([
+                    'idempotency_key' => $idempotencyKey,
+                    'telegram_account_id' => $account->id,
+                    'parent_dispatch_id' => $dispatch->id,
+                    'source_chat_id' => $dispatch->source_chat_id,
+                    'source_message_id' => $dispatch->source_message_id,
+                    'source_message_date' => $dispatch->source_message_date,
+                    'source_caption_excerpt' => $dispatch->source_caption_excerpt,
+                    'source_preview_path' => $dispatch->source_preview_path,
+                    'source_preview_expires_at' => $dispatch->source_preview_expires_at,
+                    'mode' => 'immediate',
+                    'scheduled_for_utc' => null,
+                    'confirmed_at' => $now,
+                ]);
 
-            foreach ($failedTargets as $oldTarget) {
-                $newTarget = DispatchTarget::create([
-                    'dispatch_id' => $child->id,
-                    'saved_group_id' => $oldTarget->saved_group_id,
-                    'chat_id' => $oldTarget->chat_id,
-                    'topic_id' => $oldTarget->topic_id,
-                    'target_name_snapshot' => $oldTarget->target_name_snapshot,
-                    'topic_name_snapshot' => $oldTarget->topic_name_snapshot,
-                    'status' => 'pending',
-                ]);
-                DispatchEvent::create([
-                    'dispatch_target_id' => $newTarget->id,
-                    'event_type' => 'created',
-                    'from_status' => null,
-                    'to_status' => 'pending',
-                    'payload_sanitized' => ['retry_of_target_id' => $oldTarget->id],
-                    'created_at' => $now,
-                ]);
+                foreach ($failedTargets as $oldTarget) {
+                    $newTarget = DispatchTarget::create([
+                        'dispatch_id' => $child->id,
+                        'saved_group_id' => $oldTarget->saved_group_id,
+                        'chat_id' => $oldTarget->chat_id,
+                        'topic_id' => $oldTarget->topic_id,
+                        'target_name_snapshot' => $oldTarget->target_name_snapshot,
+                        'topic_name_snapshot' => $oldTarget->topic_name_snapshot,
+                        'status' => 'pending',
+                    ]);
+                    DispatchEvent::create([
+                        'dispatch_target_id' => $newTarget->id,
+                        'event_type' => 'created',
+                        'from_status' => null,
+                        'to_status' => 'pending',
+                        'payload_sanitized' => ['retry_of_target_id' => $oldTarget->id],
+                        'created_at' => $now,
+                    ]);
+                }
+
+                return $child;
+            });
+        } catch (UniqueConstraintViolationException) {
+            $concurrent = Dispatch::query()
+                ->where('idempotency_key', $idempotencyKey)
+                ->where('parent_dispatch_id', $dispatch->id)
+                ->first();
+            if ($concurrent) {
+                return redirect()->route('dispatches.show', $concurrent)
+                    ->with('status', 'Percobaan ulang ini sudah dibuat sebelumnya.');
             }
 
-            return $child;
-        });
+            return back()->withErrors(['retry' => 'Permintaan percobaan ulang konflik dengan permintaan lain.']);
+        }
 
         ProcessAccountQueueJob::dispatch($account->id);
 
