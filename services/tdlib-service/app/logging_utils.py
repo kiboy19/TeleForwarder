@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -52,13 +53,26 @@ def redact_sensitive(value: Any) -> Any:
     return value
 
 
+_KEY_PATTERN = "|".join(re.escape(k) for k in sorted(SENSITIVE_KEYS, key=len, reverse=True))
+_INLINE_SECRET_RE = re.compile(
+    rf'\b({_KEY_PATTERN})\s*([=:])\s*(?:"[^"]*"|\'[^\']*\'|\S+)',
+    re.IGNORECASE,
+)
+_BEARER_RE = re.compile(r"\b(Bearer)\s+\S+", re.IGNORECASE)
+
+
+def scrub_message(message: str) -> str:
+    cleaned = _INLINE_SECRET_RE.sub(r"\1\2[REDACTED]", message)
+    return _BEARER_RE.sub(r"\1 [REDACTED]", cleaned)
+
+
 class JsonRedactingFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": scrub_message(record.getMessage()),
         }
         context = getattr(record, "context", None)
         if context is not None:

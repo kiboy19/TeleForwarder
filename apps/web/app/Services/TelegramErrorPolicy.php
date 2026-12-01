@@ -13,7 +13,7 @@ class TelegramErrorPolicy
         return match ($errorCode) {
             'FLOOD_WAIT' => $cooldownUntil
                 ? 'Telegram membatasi sementara akun ini. Pengiriman dilanjutkan otomatis setelah '
-                    .$cooldownUntil->setTimezone($tz)->format('H:i').' WIB.'
+                    .$cooldownUntil->toImmutable()->setTimezone($tz)->format('H:i').' WIB.'
                 : 'Telegram membatasi sementara akun ini. Pengiriman ditunda sementara.',
             'PEER_FLOOD', 'USER_RESTRICTED' => 'Akun mendapat pembatasan spam dari Telegram. Periksa @SpamBot lalu pilih lanjutkan atau batalkan antrean tertunda.',
             'SESSION_REVOKED', 'AUTH_KEY_UNREGISTERED' => 'Sesi Telegram akun ini dicabut. Silakan login ulang di menu Akun lalu tentukan nasib antrean tertunda.',

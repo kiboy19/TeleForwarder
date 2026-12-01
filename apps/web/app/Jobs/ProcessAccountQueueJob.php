@@ -9,6 +9,7 @@ use App\Models\DispatchTarget;
 use App\Models\TelegramAccount;
 use App\Services\TdlibClient;
 use App\Services\TelegramErrorPolicy;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
@@ -236,7 +237,8 @@ class ProcessAccountQueueJob implements ShouldQueue
 
         if ($errorCode === 'FLOOD_WAIT') {
             $retrySec = max(5, (int) ($res['retry_after_seconds'] ?? 30));
-            $cooldownUntil = now()->utc()->addSeconds($retrySec + 5);
+            $nowImmutable = CarbonImmutable::now('UTC');
+            $cooldownUntil = $nowImmutable->addSeconds($retrySec + 5);
             $account->update(['cooldown_until' => $cooldownUntil]);
             $target->update([
                 'status' => 'pending',
@@ -251,7 +253,7 @@ class ProcessAccountQueueJob implements ShouldQueue
                 'from_status' => 'processing',
                 'to_status' => 'pending',
                 'payload_sanitized' => ['retry_after_seconds' => $retrySec],
-                'created_at' => now()->utc(),
+                'created_at' => $nowImmutable,
             ]);
             self::dispatch($account->id)->delay($cooldownUntil);
 

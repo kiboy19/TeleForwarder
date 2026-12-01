@@ -65,3 +65,24 @@ def test_redact_sensitive_removes_nested_secrets_from_json_logs():
     assert "+6281234567890" not in raw_line
     assert "c2VjcmV0a2V5" not in raw_line
     assert parsed["context"]["nested"]["safe_field"] == "keep-me"
+
+
+def test_json_formatter_scrubs_inline_secrets_in_log_message():
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonRedactingFormatter())
+    logger = logging.getLogger("test.redaction.inline")
+    logger.handlers = [handler]
+    logger.setLevel(logging.ERROR)
+    logger.propagate = False
+
+    logger.error(
+        "tdlib error phone_number=+628111222333 code=554433 password=Secret2FA! X-Internal-Token: tok_internal_abc Bearer jwt_xyz"
+    )
+    raw_line = stream.getvalue()
+    assert "+628111222333" not in raw_line
+    assert "554433" not in raw_line
+    assert "Secret2FA!" not in raw_line
+    assert "tok_internal_abc" not in raw_line
+    assert "jwt_xyz" not in raw_line
+
