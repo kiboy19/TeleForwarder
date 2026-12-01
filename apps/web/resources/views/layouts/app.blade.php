@@ -33,15 +33,18 @@
                    class="block px-3 py-2 rounded-lg {{ request()->routeIs('groups.*') ? 'bg-emerald-600 text-white font-medium' : 'text-slate-300 hover:bg-slate-800' }}">
                     Grup Tersimpan
                 </a>
-                <span class="block px-3 py-2 rounded-lg text-slate-500 cursor-not-allowed" title="Tersedia pada Tahap 3">
-                    Buat Pengiriman <span class="text-xs">(Tahap 3)</span>
-                </span>
-                <span class="block px-3 py-2 rounded-lg text-slate-500 cursor-not-allowed" title="Tersedia pada Tahap 3">
-                    Jadwal <span class="text-xs">(Tahap 3)</span>
-                </span>
-                <span class="block px-3 py-2 rounded-lg text-slate-500 cursor-not-allowed" title="Tersedia pada Tahap 3">
-                    Riwayat <span class="text-xs">(Tahap 3)</span>
-                </span>
+                <a href="{{ route('dispatches.create') }}"
+                   class="block px-3 py-2 rounded-lg {{ request()->routeIs('dispatches.create') ? 'bg-emerald-600 text-white font-medium' : 'text-slate-300 hover:bg-slate-800' }}">
+                    Buat Pengiriman
+                </a>
+                <a href="{{ route('schedules.index') }}"
+                   class="block px-3 py-2 rounded-lg {{ request()->routeIs('schedules.*') ? 'bg-emerald-600 text-white font-medium' : 'text-slate-300 hover:bg-slate-800' }}">
+                    Jadwal
+                </a>
+                <a href="{{ route('dispatches.index') }}"
+                   class="block px-3 py-2 rounded-lg {{ request()->routeIs('dispatches.index', 'dispatches.show') ? 'bg-emerald-600 text-white font-medium' : 'text-slate-300 hover:bg-slate-800' }}">
+                    Riwayat
+                </a>
             </nav>
 
             <div class="p-4 border-t border-slate-800 text-xs text-slate-400">

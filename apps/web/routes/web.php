@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\DispatchController;
 use App\Http\Controllers\Internal\TdlibWebhookController;
 use App\Http\Controllers\PreviewController;
 use App\Http\Controllers\SavedGroupController;
@@ -44,6 +45,18 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/dispatches/{dispatch}/preview', [PreviewController::class, 'dispatchPreview'])
         ->whereNumber('dispatch')
         ->name('dispatches.preview');
+
+    Route::get('/dispatches/create', [DispatchController::class, 'create'])->name('dispatches.create');
+    Route::get('/dispatches/accounts/{account}/messages', [DispatchController::class, 'storeBotMessages'])->name('dispatches.messages');
+    Route::post('/dispatches/accounts/{account}/preview-targets', [DispatchController::class, 'previewTargets'])->name('dispatches.preview-targets');
+    Route::post('/dispatches', [DispatchController::class, 'store'])->name('dispatches.store');
+
+    // Placeholder routes replaced in Tasks 5 & 6
+    Route::get('/schedules', fn () => response('Schedules Placeholder', 200))->name('schedules.index');
+    Route::get('/dispatches', fn () => response('History Placeholder', 200))->name('dispatches.index');
+    Route::get('/dispatches/{dispatch}', fn () => response('Dispatch Detail Placeholder', 200))
+        ->whereNumber('dispatch')
+        ->name('dispatches.show');
 
     Route::scopeBindings()->group(function (): void {
         Route::get('/accounts/{account}/groups', [SavedGroupController::class, 'index'])->name('groups.index');
