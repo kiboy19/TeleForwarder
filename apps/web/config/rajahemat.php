@@ -7,4 +7,10 @@ return [
     'tdlib_timeout_seconds' => (int) env('TDLIB_TIMEOUT_SECONDS', 20),
     'store_bot_username' => (string) env('STORE_BOT_USERNAME', '@rajahemat_bot'),
     'display_timezone' => (string) env('RAJAHEMAT_DISPLAY_TIMEZONE', 'Asia/Jakarta'),
+    'preview_draft_ttl_hours' => (int) env('RAJAHEMAT_PREVIEW_DRAFT_TTL_HOURS', 24),
+    'preview_history_ttl_days' => (int) env('RAJAHEMAT_PREVIEW_HISTORY_TTL_DAYS', 7),
+    'pacing_immediate_min_sec' => (int) env('RAJAHEMAT_PACING_IMMEDIATE_MIN_SEC', 3),
+    'pacing_immediate_max_sec' => (int) env('RAJAHEMAT_PACING_IMMEDIATE_MAX_SEC', 7),
+    'pacing_scheduled_min_sec' => (int) env('RAJAHEMAT_PACING_SCHEDULED_MIN_SEC', 1),
+    'pacing_scheduled_max_sec' => (int) env('RAJAHEMAT_PACING_SCHEDULED_MAX_SEC', 3),
 ];

@@ -3,6 +3,7 @@
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Internal\TdlibWebhookController;
+use App\Http\Controllers\PreviewController;
 use App\Http\Controllers\SavedGroupController;
 use App\Http\Controllers\TagController;
 use App\Http\Middleware\VerifyTdlibWebhook;
@@ -36,6 +37,13 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/accounts/{account}/cancel-queue', [AccountController::class, 'cancelQueue'])->name('accounts.cancel-queue');
 
     Route::get('/groups', [SavedGroupController::class, 'landing'])->name('groups.landing');
+
+    Route::get('/previews/{account}/{fileId}', [PreviewController::class, 'draft'])
+        ->whereNumber('fileId')
+        ->name('previews.draft');
+    Route::get('/dispatches/{dispatch}/preview', [PreviewController::class, 'dispatchPreview'])
+        ->whereNumber('dispatch')
+        ->name('dispatches.preview');
 
     Route::scopeBindings()->group(function (): void {
         Route::get('/accounts/{account}/groups', [SavedGroupController::class, 'index'])->name('groups.index');
