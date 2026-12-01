@@ -1,3 +1,24 @@
+x-laravel-env: &laravel-env
+  APP_NAME: "Rajahemat Forward Promo"
+  APP_ENV: ${APP_ENV:-production}
+  APP_KEY: ${APP_KEY:?APP_KEY is required}
+  APP_DEBUG: ${APP_DEBUG:-false}
+  APP_URL: ${APP_URL:-https://promo.rajahemat.local}
+  APP_TIMEZONE: UTC
+  DB_CONNECTION: pgsql
+  DB_HOST: postgres
+  DB_PORT: 5432
+  DB_DATABASE: ${POSTGRES_DB:-rajahemat_promo}
+  DB_USERNAME: ${POSTGRES_USER:-rajahemat}
+  DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+  QUEUE_CONNECTION: database
+  SESSION_DRIVER: database
+  SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-true}
+  TDLIB_BASE_URL: http://tdlib-service:8000
+  TDLIB_INTERNAL_TOKEN: ${TDLIB_INTERNAL_TOKEN:?TDLIB_INTERNAL_TOKEN is required}
+  TDLIB_WEBHOOK_SECRET: ${TDLIB_WEBHOOK_SECRET:?TDLIB_WEBHOOK_SECRET is required}
+  STORE_BOT_USERNAME: ${STORE_BOT_USERNAME:-@rajahemat_bot}
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -42,7 +63,64 @@ services:
       timeout: 5s
       retries: 5
 
+  web:
+    build:
+      context: .
+      dockerfile: docker/web/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *laravel-env
+    volumes:
+      - laravel_private_storage:/app/storage/app/private
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tdlib-service:
+        condition: service_healthy
+    networks:
+      - edge_net
+      - internal_net
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/web/Dockerfile
+    restart: unless-stopped
+    command: ["php", "artisan", "queue:work", "database", "--tries=1", "--timeout=90"]
+    environment:
+      <<: *laravel-env
+    volumes:
+      - laravel_private_storage:/app/storage/app/private
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tdlib-service:
+        condition: service_healthy
+    networks:
+      - internal_net
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: docker/web/Dockerfile
+    restart: unless-stopped
+    command: ["php", "artisan", "schedule:work"]
+    environment:
+      <<: *laravel-env
+    volumes:
+      - laravel_private_storage:/app/storage/app/private
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tdlib-service:
+        condition: service_healthy
+    networks:
+      - internal_net
+
 networks:
+  # Edge network for Caddy (Stage 4) <-> web
+  edge_net:
+    driver: bridge
   # Database & internal service traffic (no external internet access)
   internal_net:
     driver: bridge
@@ -54,3 +132,4 @@ networks:
 volumes:
   pg_data:
   tdlib_sessions:
+  laravel_private_storage:
