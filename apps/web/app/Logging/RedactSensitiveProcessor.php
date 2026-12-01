@@ -28,9 +28,32 @@ class RedactSensitiveProcessor implements ProcessorInterface
     public function __invoke(LogRecord $record): LogRecord
     {
         return $record->with(
+            message: $this->scrubMessage($record->message),
             context: $this->redact($record->context),
             extra: $this->redact($record->extra),
         );
+    }
+
+    private function scrubMessage(string $message): string
+    {
+        $keysPattern = implode('|', array_map(
+            static fn (string $k): string => preg_quote($k, '/'),
+            self::SENSITIVE_KEYS
+        ));
+
+        // Redact inline key=value or key: value pairs (quoted or unquoted).
+        $scrubbed = preg_replace(
+            '/\b('.$keysPattern.')\s*([=:])\s*(?:"[^"]*"|\'[^\']*\'|\S+)/i',
+            '$1$2[REDACTED]',
+            $message
+        ) ?? $message;
+
+        // Redact Bearer tokens in log messages.
+        return preg_replace(
+            '/\b(Bearer)\s+\S+/i',
+            '$1 [REDACTED]',
+            $scrubbed
+        ) ?? $scrubbed;
     }
 
     /**

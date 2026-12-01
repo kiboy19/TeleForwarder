@@ -111,8 +111,11 @@ return [
             'handler_with' => [
                 'stream' => 'php://stderr',
             ],
-            'formatter' => env('LOG_STDERR_FORMATTER'),
-            'processors' => [PsrLogMessageProcessor::class],
+            'formatter' => env('LOG_STDERR_FORMATTER', \Monolog\Formatter\JsonFormatter::class),
+            'processors' => [
+                PsrLogMessageProcessor::class,
+                App\Logging\RedactSensitiveProcessor::class,
+            ],
         ],
 
         'syslog' => [
