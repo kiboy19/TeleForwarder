@@ -1,0 +1,508 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+import queue
+from typing import Any
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from app.config import Settings
+
+
+class FakeTdBackend:
+    """Deterministic in-memory simulator for libtdjson used in automated tests."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self._tmp_path = tmp_path
+        self._next_client_id = 1
+        self._incoming: queue.Queue[dict[str, Any]] = queue.Queue()
+        self.queries: list[tuple[int, dict[str, Any]]] = []
+        self._next_forward_error: tuple[int, str] | None = None
+        self._scheduled: dict[int, dict[int, dict[str, Any]]] = {}
+        self._history: dict[int, list[dict[str, Any]]] = {}
+        self._next_temp_msg_id = 500_000
+        self._photo_file = tmp_path / "sample_promo.jpg"
+        self._photo_file.write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIFfakejpgbytes")
+
+    def create_client_id(self) -> int:
+        cid = self._next_client_id
+        self._next_client_id += 1
+        self._incoming.put(
+            {
+                "@client_id": cid,
+                "@type": "updateAuthorizationState",
+                "authorization_state": {"@type": "authorizationStateWaitTdlibParameters"},
+            }
+        )
+        return cid
+
+    def push_update(self, client_id: int, update: dict[str, Any]) -> None:
+        item = dict(update)
+        item["@client_id"] = client_id
+        self._incoming.put(item)
+
+    def push_auth_revoked(self, client_id: int) -> None:
+        self.push_update(
+            client_id,
+            {
+                "@type": "updateAuthorizationState",
+                "authorization_state": {"@type": "authorizationStateWaitPhoneNumber"},
+            },
+        )
+
+    def fail_next_forward(self, code: int, message: str) -> None:
+        self._next_forward_error = (code, message)
+
+    def seed_scheduled_message(self, chat_id: int, message_id: int) -> None:
+        self._scheduled.setdefault(chat_id, {})[message_id] = {
+            "@type": "message",
+            "id": message_id,
+            "chat_id": chat_id,
+            "scheduling_state": {
+                "@type": "messageSchedulingStateSendAtDate",
+                "send_date": 1_900_000_000,
+            },
+        }
+
+    def seed_history_messages(self, chat_id: int, messages: list[dict[str, Any]]) -> None:
+        bucket = self._history.setdefault(chat_id, [])
+        for m in messages:
+            bucket.append(
+                {
+                    "@type": "message",
+                    "id": m["id"],
+                    "chat_id": chat_id,
+                    "sender_id": {
+                        "@type": "messageSenderUser",
+                        "user_id": m["sender_user_id"],
+                    },
+                    "date": m["date"],
+                    "message_thread_id": m.get("topic_id") or 0,
+                    "content": {
+                        "@type": "messagePhoto",
+                        "caption": {"@type": "formattedText", "text": m.get("caption", "")},
+                    },
+                }
+            )
+
+    def last_query(self, query_type: str) -> dict[str, Any]:
+        for _, q in reversed(self.queries):
+            if q.get("@type") == query_type:
+                return q
+        raise AssertionError(f"No query of type {query_type!r} recorded")
+
+    def _reply(self, client_id: int, extra: Any, payload: dict[str, Any]) -> None:
+        resp = dict(payload)
+        resp["@client_id"] = client_id
+        if extra is not None:
+            resp["@extra"] = extra
+        self._incoming.put(resp)
+
+    def send(self, client_id: int, query: dict[str, Any]) -> None:
+        self.queries.append((client_id, dict(query)))
+        qtype = query.get("@type")
+        extra = query.get("@extra")
+
+        if qtype == "setTdlibParameters":
+            self._reply(client_id, extra, {"@type": "ok"})
+            self.push_update(
+                client_id,
+                {
+                    "@type": "updateAuthorizationState",
+                    "authorization_state": {"@type": "authorizationStateWaitPhoneNumber"},
+                },
+            )
+            return
+
+        if qtype == "setAuthenticationPhoneNumber":
+            self._reply(client_id, extra, {"@type": "ok"})
+            self.push_update(
+                client_id,
+                {
+                    "@type": "updateAuthorizationState",
+                    "authorization_state": {"@type": "authorizationStateWaitCode"},
+                },
+            )
+            return
+
+        if qtype == "checkAuthenticationCode":
+            self._reply(client_id, extra, {"@type": "ok"})
+            self.push_update(
+                client_id,
+                {
+                    "@type": "updateAuthorizationState",
+                    "authorization_state": {"@type": "authorizationStateWaitPassword"},
+                },
+            )
+            return
+
+        if qtype == "checkAuthenticationPassword":
+            self._reply(client_id, extra, {"@type": "ok"})
+            self.push_update(
+                client_id,
+                {
+                    "@type": "updateAuthorizationState",
+                    "authorization_state": {"@type": "authorizationStateReady"},
+                },
+            )
+            return
+
+        if qtype == "getMe":
+            self._reply(
+                client_id,
+                extra,
+                {
+                    "@type": "user",
+                    "id": 900000 + client_id,
+                    "usernames": {"editable_username": f"rajahemat_acc_{client_id}"},
+                },
+            )
+            return
+
+        if qtype in ("close", "logOut"):
+            self._reply(client_id, extra, {"@type": "ok"})
+            self.push_update(
+                client_id,
+                {
+                    "@type": "updateAuthorizationState",
+                    "authorization_state": {"@type": "authorizationStateClosed"},
+                },
+            )
+            return
+
+        if qtype == "getChats":
+            self._reply(
+                client_id,
+                extra,
+                {"@type": "chats", "chat_ids": [-1001987654321, -1002222222222, 777000123456]},
+            )
+            return
+
+        if qtype == "getChat":
+            cid = query["chat_id"]
+            if cid == -1001987654321:
+                self._reply(
+                    client_id,
+                    extra,
+                    {
+                        "@type": "chat",
+                        "id": cid,
+                        "title": "LPM Rajahemat Forum",
+                        "type": {
+                            "@type": "chatTypeSupergroup",
+                            "supergroup_id": 1987654321,
+                            "is_channel": False,
+                        },
+                        "permissions": {"can_send_photos": True, "can_send_basic_messages": True},
+                    },
+                )
+            elif cid == -1002222222222:
+                self._reply(
+                    client_id,
+                    extra,
+                    {
+                        "@type": "chat",
+                        "id": cid,
+                        "title": "Channel Berita Only",
+                        "type": {
+                            "@type": "chatTypeSupergroup",
+                            "supergroup_id": 2222222222,
+                            "is_channel": True,
+                        },
+                        "permissions": {"can_send_photos": False},
+                    },
+                )
+            else:
+                self._reply(
+                    client_id,
+                    extra,
+                    {
+                        "@type": "chat",
+                        "id": cid,
+                        "title": "Rajahemat Store Bot",
+                        "type": {"@type": "chatTypePrivate", "user_id": cid},
+                        "permissions": {"can_send_photos": True},
+                    },
+                )
+            return
+
+        if qtype == "getSupergroup":
+            sg_id = query["supergroup_id"]
+            self._reply(
+                client_id,
+                extra,
+                {
+                    "@type": "supergroup",
+                    "id": sg_id,
+                    "is_forum": sg_id == 1987654321,
+                    "is_channel": sg_id == 2222222222,
+                },
+            )
+            return
+
+        if qtype == "getForumTopics":
+            self._reply(
+                client_id,
+                extra,
+                {
+                    "@type": "forumTopics",
+                    "topics": [
+                        {
+                            "info": {
+                                "message_thread_id": 4294967296,
+                                "name": "Lapak Promo",
+                                "is_closed": False,
+                            }
+                        }
+                    ],
+                },
+            )
+            return
+
+        if qtype == "searchPublicChat":
+            self._reply(
+                client_id,
+                extra,
+                {
+                    "@type": "chat",
+                    "id": 777000123456,
+                    "title": "Rajahemat Store Bot",
+                    "type": {"@type": "chatTypePrivate", "user_id": 777000123456},
+                },
+            )
+            return
+
+        if qtype == "getChatHistory":
+            cid = query["chat_id"]
+            if cid == 777000123456:
+                self._reply(
+                    client_id,
+                    extra,
+                    {
+                        "@type": "messages",
+                        "messages": [
+                            {
+                                "@type": "message",
+                                "id": 900719925474099,
+                                "chat_id": cid,
+                                "date": 1_800_000_000,
+                                "can_be_forwarded": True,
+                                "content": {
+                                    "@type": "messagePhoto",
+                                    "caption": {
+                                        "@type": "formattedText",
+                                        "text": "PROMO RAJAHEMAT DISKON 50%",
+                                    },
+                                    "photo": {
+                                        "sizes": [
+                                            {"photo": {"id": 55000}},
+                                            {"photo": {"id": 55001}},
+                                        ]
+                                    },
+                                },
+                            },
+                            {
+                                "@type": "message",
+                                "id": 900719925474098,
+                                "chat_id": cid,
+                                "date": 1_799_999_900,
+                                "can_be_forwarded": True,
+                                "content": {
+                                    "@type": "messageText",
+                                    "text": {"text": "Teks biasa tanpa foto"},
+                                },
+                            },
+                        ],
+                    },
+                )
+            else:
+                limit = int(query.get("limit", 50))
+                self._reply(
+                    client_id,
+                    extra,
+                    {"@type": "messages", "messages": list(reversed(self._history.get(cid, [])))[:limit]},
+                )
+            return
+
+        if qtype == "getMessage":
+            if query["message_id"] == 900719925474099:
+                self._reply(
+                    client_id,
+                    extra,
+                    {
+                        "@type": "message",
+                        "id": 900719925474099,
+                        "chat_id": query["chat_id"],
+                        "can_be_forwarded": True,
+                        "content": {"@type": "messagePhoto"},
+                    },
+                )
+            else:
+                self._reply(
+                    client_id,
+                    extra,
+                    {"@type": "error", "code": 404, "message": "Message not found"},
+                )
+            return
+
+        if qtype == "downloadFile":
+            self._reply(
+                client_id,
+                extra,
+                {
+                    "@type": "file",
+                    "id": query["file_id"],
+                    "local": {
+                        "path": str(self._photo_file),
+                        "is_downloading_completed": True,
+                    },
+                },
+            )
+            return
+
+        if qtype == "forwardMessages":
+            if self._next_forward_error is not None:
+                code, msg = self._next_forward_error
+                self._next_forward_error = None
+                self._reply(client_id, extra, {"@type": "error", "code": code, "message": msg})
+                return
+            self._next_temp_msg_id += 1
+            msg_id = self._next_temp_msg_id
+            options = query.get("options") or {}
+            sched = options.get("scheduling_state")
+            msg_obj: dict[str, Any] = {
+                "@type": "message",
+                "id": msg_id,
+                "chat_id": query["chat_id"],
+                "scheduling_state": sched,
+            }
+            self._reply(client_id, extra, {"@type": "messages", "messages": [msg_obj]})
+            return
+
+        if qtype == "getChatScheduledMessages":
+            cid = query["chat_id"]
+            msgs = list(self._scheduled.get(cid, {}).values())
+            self._reply(client_id, extra, {"@type": "messages", "messages": msgs})
+            return
+
+        if qtype == "deleteMessages":
+            cid = query["chat_id"]
+            for mid in query.get("message_ids", []):
+                self._scheduled.get(cid, {}).pop(mid, None)
+            self._reply(client_id, extra, {"@type": "ok"})
+            return
+
+        self._reply(client_id, extra, {"@type": "error", "code": 400, "message": f"Unsupported fake query: {qtype}"})
+
+    def receive(self, timeout: float) -> dict[str, Any] | None:
+        try:
+            return self._incoming.get(timeout=min(timeout, 0.05))
+        except queue.Empty:
+            return None
+
+    def execute(self, query: dict[str, Any]) -> dict[str, Any] | None:
+        return {"@type": "ok"}
+
+
+class WebhookRecorder:
+    def __init__(self, secret: str = "test-webhook-secret") -> None:
+        from app.webhook import WebhookDispatcher
+
+        self.events: list[dict[str, Any]] = []
+        self.headers: list[dict[str, str]] = []
+        self._arrived = asyncio.Event()
+
+        async def _handler(request: httpx.Request) -> httpx.Response:
+            self.headers.append(dict(request.headers))
+            self.events.append(json.loads(request.content.decode("utf-8")))
+            self._arrived.set()
+            return httpx.Response(200, json={"ok": True})
+
+        self.dispatcher = WebhookDispatcher(
+            webhook_url="http://laravel.internal/internal/tdlib/events",
+            webhook_secret=secret,
+            transport=httpx.MockTransport(_handler),
+        )
+
+    async def wait_for_event(
+        self,
+        event_name: str,
+        predicate=None,
+        timeout: float = 2.0,
+    ) -> dict[str, Any]:
+        deadline = asyncio.get_running_loop().time() + timeout
+        while True:
+            for ev in self.events:
+                if ev.get("event") == event_name and (predicate is None or predicate(ev)):
+                    return ev
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise TimeoutError(f"Timed out waiting for webhook event {event_name!r}")
+            self._arrived.clear()
+            await asyncio.wait_for(self._arrived.wait(), timeout=min(remaining, 0.2))
+
+
+@pytest.fixture
+def test_settings(tmp_path: Path) -> Settings:
+    return Settings(
+        TELEGRAM_API_ID=123456,
+        TELEGRAM_API_HASH="test_api_hash",
+        TDLIB_INTERNAL_TOKEN="test-internal-token",
+        TDLIB_WEBHOOK_URL="http://laravel.internal/internal/tdlib/events",
+        TDLIB_WEBHOOK_SECRET="test-webhook-secret",
+        TDLIB_SESSIONS_DIR=tmp_path / "sessions",
+        TDLIB_REQUEST_TIMEOUT_SECONDS=3.0,
+    )
+
+
+@pytest.fixture
+def fake_backend(tmp_path: Path) -> FakeTdBackend:
+    return FakeTdBackend(tmp_path)
+
+
+@pytest.fixture
+def webhook_recorder() -> WebhookRecorder:
+    return WebhookRecorder()
+
+
+@pytest.fixture
+def failing_webhook_dispatcher():
+    from app.webhook import WebhookDispatcher
+
+    async def _fail_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="Laravel down")
+
+    return WebhookDispatcher(
+        webhook_url="http://laravel.internal/internal/tdlib/events",
+        webhook_secret="test-webhook-secret",
+        transport=httpx.MockTransport(_fail_handler),
+    )
+
+
+@pytest.fixture
+def api_client(test_settings: Settings, fake_backend: FakeTdBackend, webhook_recorder: WebhookRecorder):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    app = create_app(
+        settings=test_settings,
+        backend=fake_backend,
+        webhook=webhook_recorder.dispatcher,
+    )
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture
+def ready_account_id(api_client) -> str:
+    acc_id = str(uuid4())
+    headers = {"X-Internal-Token": "test-internal-token"}
+    api_client.post(f"/accounts/{acc_id}/connect", headers=headers, json={"encryption_key_b64": "a2V5"})
+    api_client.post(f"/accounts/{acc_id}/auth/phone", headers=headers, json={"phone_number": "+62812345"})
+    api_client.post(f"/accounts/{acc_id}/auth/code", headers=headers, json={"code": "12345"})
+    api_client.post(f"/accounts/{acc_id}/auth/password", headers=headers, json={"password": "pw"})
+    return acc_id
