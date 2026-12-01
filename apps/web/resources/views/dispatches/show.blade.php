@@ -94,9 +94,15 @@
                             @if ($target->completed_at) &middot; Selesai {{ $target->completed_at->setTimezone($tz)->format('d M H:i') }} WIB @endif
                         </div>
                         @if ($target->error_message)
-                            <div class="mt-2 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-1.5">
-                                <strong>{{ $target->error_code }}:</strong> {{ $target->error_message }}
-                            </div>
+                            @if ($target->error_code)
+                                <div class="mt-2 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-1.5">
+                                    <strong>{{ $target->error_code }}:</strong> {{ $target->error_message }}
+                                </div>
+                            @else
+                                <div class="mt-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">
+                                    <strong>Catatan:</strong> {{ $target->error_message }}
+                                </div>
+                            @endif
                         @endif
                     </div>
 

@@ -16,7 +16,9 @@ class ScheduleTimeValidator
         foreach (['Y-m-d\TH:i', 'Y-m-d\TH:i:s', 'Y-m-d H:i', 'Y-m-d H:i:s'] as $fmt) {
             try {
                 $candidate = CarbonImmutable::createFromFormat($fmt, $raw, $tz);
-                if ($candidate !== false) {
+                $errors = CarbonImmutable::getLastErrors();
+                $hasOverflow = is_array($errors) && (($errors['warning_count'] ?? 0) > 0 || ($errors['error_count'] ?? 0) > 0);
+                if ($candidate !== false && ! $hasOverflow) {
                     $parsed = $candidate;
                     break;
                 }

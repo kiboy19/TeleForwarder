@@ -56,8 +56,8 @@ class DispatchHistoryController extends Controller
 
         if ($dateTo !== '') {
             try {
-                $toUtc = CarbonImmutable::createFromFormat('Y-m-d', $dateTo, $tz)->endOfDay()->setTimezone('UTC');
-                $query->where('confirmed_at', '<=', $toUtc);
+                $nextDayUtc = CarbonImmutable::createFromFormat('Y-m-d', $dateTo, $tz)->startOfDay()->addDay()->setTimezone('UTC');
+                $query->where('confirmed_at', '<', $nextDayUtc);
             } catch (\Throwable) {
             }
         }
@@ -187,8 +187,8 @@ class DispatchHistoryController extends Controller
             return back()->withErrors(['retry' => $e->getMessage()]);
         }
 
-        if (! ($verified['exists'] ?? false) || ! ($verified['can_be_forwarded'] ?? false)) {
-            return back()->withErrors(['retry' => 'Pesan promo sumber tidak lagi tersedia atau diproteksi dari penerusan.']);
+        if (! ($verified['exists'] ?? false) || ! ($verified['has_photo'] ?? false) || ! ($verified['can_be_forwarded'] ?? false)) {
+            return back()->withErrors(['retry' => 'Pesan promo sumber tidak lagi tersedia, bukan pesan foto, atau diproteksi dari penerusan.']);
         }
 
         try {

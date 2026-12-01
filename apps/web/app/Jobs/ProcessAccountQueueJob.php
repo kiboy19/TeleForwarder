@@ -147,6 +147,18 @@ class ProcessAccountQueueJob implements ShouldQueue
             return;
         }
 
+        // Re-check FR-06 15s cutoff immediately before forwarding in case verifyMessage() was slow.
+        if (
+            $dispatch->mode === 'scheduled'
+            && $dispatch->scheduled_for_utc !== null
+            && now()->utc()->gte($dispatch->scheduled_for_utc->subSeconds(15))
+        ) {
+            $this->markFailed($target, 'SCHEDULE_TIME_PASSED', $policy->humanMessage('SCHEDULE_TIME_PASSED'));
+            $this->scheduleNextIfPending($account, $dispatch->mode);
+
+            return;
+        }
+
         DispatchEvent::create([
             'dispatch_target_id' => $target->id,
             'event_type' => 'tdlib_requested',
@@ -260,7 +272,7 @@ class ProcessAccountQueueJob implements ShouldQueue
             $account->update($updates);
             DispatchEvent::create([
                 'dispatch_target_id' => $target->id,
-                'event_type' => 'peer_flood_paused',
+                'event_type' => $policy->isSessionRevoked($errorCode) ? 'session_revoked_paused' : 'peer_flood_paused',
                 'from_status' => 'failed',
                 'to_status' => 'failed',
                 'payload_sanitized' => ['error_code' => $errorCode],

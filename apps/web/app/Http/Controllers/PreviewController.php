@@ -22,6 +22,7 @@ class PreviewController extends Controller
             return response($bytes, 200, [
                 'Content-Type' => $stored['mime'],
                 'Cache-Control' => 'private, max-age=3600',
+                'X-Content-Type-Options' => 'nosniff',
             ]);
         } catch (TdlibServiceException) {
             abort(404);
@@ -38,9 +39,12 @@ class PreviewController extends Controller
             abort(404);
         }
 
-        return response((string) Storage::disk('local')->get($dispatch->source_preview_path), 200, [
-            'Content-Type' => 'image/jpeg',
+        $bytes = (string) Storage::disk('local')->get($dispatch->source_preview_path);
+
+        return response($bytes, 200, [
+            'Content-Type' => $this->previews->detectMimeFromBytes($bytes),
             'Cache-Control' => 'private, max-age=3600',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 }

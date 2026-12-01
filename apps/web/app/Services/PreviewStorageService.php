@@ -24,17 +24,17 @@ class PreviewStorageService
 
         if ($disk->exists($relativePath)) {
             $full = $disk->path($relativePath);
+            clearstatcache(true, $full);
             if (is_file($full) && (time() - filemtime($full)) < $ttlSeconds) {
-                return ['path' => $relativePath, 'mime' => $this->detectMime($full)];
+                return ['path' => $relativePath, 'mime' => $this->detectMimeFromBytes((string) $disk->get($relativePath))];
             }
         }
 
         $response = $this->tdlib->downloadFile($account->id, $fileId);
         $bytes = $response->body();
-        $mime = (string) ($response->header('Content-Type') ?: 'image/jpeg');
         $disk->put($relativePath, $bytes);
 
-        return ['path' => $relativePath, 'mime' => $mime];
+        return ['path' => $relativePath, 'mime' => $this->detectMimeFromBytes($bytes)];
     }
 
     /**
@@ -68,6 +68,7 @@ class PreviewStorageService
 
         foreach ($disk->files('previews/draft') as $file) {
             $full = $disk->path($file);
+            clearstatcache(true, $full);
             if (is_file($full) && filemtime($full) < $draftCutoff) {
                 $disk->delete($file);
                 $deleted++;
@@ -94,13 +95,19 @@ class PreviewStorageService
         return $deleted;
     }
 
-    private function detectMime(string $fullPath): string
+    public function detectMimeFromBytes(string $bytes): string
     {
-        if (function_exists('mime_content_type')) {
-            $detected = @mime_content_type($fullPath);
-            if (is_string($detected) && str_starts_with($detected, 'image/')) {
-                return $detected;
-            }
+        if (str_starts_with($bytes, "\x89PNG\r\n\x1a\n")) {
+            return 'image/png';
+        }
+        if (strlen($bytes) >= 12 && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP') {
+            return 'image/webp';
+        }
+        if (str_starts_with($bytes, 'GIF87a') || str_starts_with($bytes, 'GIF89a')) {
+            return 'image/gif';
+        }
+        if (str_starts_with($bytes, "\xFF\xD8\xFF")) {
+            return 'image/jpeg';
         }
 
         return 'image/jpeg';
