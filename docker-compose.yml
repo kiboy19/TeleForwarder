@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-rajahemat_promo}
+      POSTGRES_USER: ${POSTGRES_USER:-rajahemat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - internal_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rajahemat} -d ${POSTGRES_DB:-rajahemat_promo}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  tdlib-service:
+    build:
+      context: .
+      dockerfile: docker/tdlib-service/Dockerfile
+      args:
+        TDLIB_BASE_IMAGE: ${TDLIB_BASE_IMAGE:-rajahemat-tdlib-base:pinned}
+    restart: unless-stopped
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:?TELEGRAM_API_ID is required}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:?TELEGRAM_API_HASH is required}
+      TDLIB_INTERNAL_TOKEN: ${TDLIB_INTERNAL_TOKEN:?TDLIB_INTERNAL_TOKEN is required}
+      TDLIB_WEBHOOK_URL: ${TDLIB_WEBHOOK_URL:-http://web/internal/tdlib/events}
+      TDLIB_WEBHOOK_SECRET: ${TDLIB_WEBHOOK_SECRET:?TDLIB_WEBHOOK_SECRET is required}
+      TDLIB_SESSIONS_DIR: /data/sessions
+      TDLIB_LOG_LEVEL: ${TDLIB_LOG_LEVEL:-INFO}
+    volumes:
+      - tdlib_sessions:/data/sessions
+    networks:
+      - internal_net
+      - telegram_egress_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+networks:
+  # Database & internal service traffic (no external internet access)
+  internal_net:
+    driver: bridge
+    internal: true
+  # Outbound internet access only for tdlib-service to reach Telegram MTProto servers
+  telegram_egress_net:
+    driver: bridge
+
+volumes:
+  pg_data:
+  tdlib_sessions:

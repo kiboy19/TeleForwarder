@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -101,3 +103,18 @@ class CancelScheduledResponse(BaseModel):
     cancelled: bool
     already_missing: bool
     error_code: str | None = None
+
+
+class ReconcileRequest(BaseModel):
+    chat_id: int
+    topic_id: int | None = None
+    scheduled_message_id: int | None = None
+    expected_after_utc: int
+    source_caption_prefix: str = ""
+    sender_user_id: int
+    history_limit: int = Field(default=50, ge=1, le=100)
+
+
+class ReconcileResponse(BaseModel):
+    evidence: Literal["still_scheduled", "confirmed_sent", "inconclusive"]
+    sent_message_id: int | None = None

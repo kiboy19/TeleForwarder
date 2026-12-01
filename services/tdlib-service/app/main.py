@@ -31,6 +31,8 @@ from app.schemas import (
     PasswordRequest,
     PhoneRequest,
     PhotoMessageSummary,
+    ReconcileRequest,
+    ReconcileResponse,
     ResolveStoreBotRequest,
     ResolveStoreBotResponse,
     VerifyMessageResponse,
@@ -500,6 +502,82 @@ def create_app(
                 already_missing=False,
                 error_code=exc.mapped.error_code,
             )
+        except Exception as exc:
+            raise _handle_manager_error(exc) from exc
+
+    @app.post(
+        "/accounts/{account_id}/reconcile",
+        response_model=ReconcileResponse,
+        dependencies=[Depends(require_internal_token)],
+    )
+    async def reconcile_target(
+        account_id: UUID, body: ReconcileRequest
+    ) -> ReconcileResponse:
+        try:
+            if body.scheduled_message_id is not None:
+                sched_res = await manager.send_request(
+                    account_id,
+                    {"@type": "getChatScheduledMessages", "chat_id": body.chat_id},
+                )
+                scheduled_ids = {
+                    int(m["id"])
+                    for m in (sched_res.get("messages") or [])
+                    if m and "id" in m
+                }
+                if body.scheduled_message_id in scheduled_ids:
+                    return ReconcileResponse(
+                        evidence="still_scheduled", sent_message_id=None
+                    )
+
+            limit = min(max(body.history_limit, 1), 100)
+            hist_res = await manager.send_request(
+                account_id,
+                {
+                    "@type": "getChatHistory",
+                    "chat_id": body.chat_id,
+                    "from_message_id": 0,
+                    "offset": 0,
+                    "limit": limit,
+                    "only_local": False,
+                },
+            )
+            prefix_norm = " ".join(body.source_caption_prefix.split()).lower()
+            window_start = body.expected_after_utc - 60
+            window_end = body.expected_after_utc + 300
+
+            for msg in hist_res.get("messages") or []:
+                if not msg:
+                    continue
+                sender = msg.get("sender_id") or {}
+                if (
+                    sender.get("@type") != "messageSenderUser"
+                    or int(sender.get("user_id", 0)) != body.sender_user_id
+                ):
+                    continue
+
+                msg_date = int(msg.get("date", 0))
+                if not (window_start <= msg_date <= window_end):
+                    continue
+
+                if body.topic_id is not None:
+                    if int(msg.get("message_thread_id") or 0) != body.topic_id:
+                        continue
+
+                content = msg.get("content") or {}
+                if content.get("@type") != "messagePhoto":
+                    continue
+
+                if prefix_norm:
+                    caption_text = str((content.get("caption") or {}).get("text", ""))
+                    caption_norm = " ".join(caption_text.split()).lower()
+                    if prefix_norm not in caption_norm:
+                        continue
+
+                return ReconcileResponse(
+                    evidence="confirmed_sent", sent_message_id=int(msg["id"])
+                )
+
+            return ReconcileResponse(evidence="inconclusive", sent_message_id=None)
         except Exception as exc:
             raise _handle_manager_error(exc) from exc
 
