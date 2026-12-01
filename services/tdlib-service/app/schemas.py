@@ -72,3 +72,32 @@ class VerifyMessageResponse(BaseModel):
     exists: bool
     can_be_forwarded: bool
     has_photo: bool
+
+
+class ForwardRequest(BaseModel):
+    from_chat_id: int
+    message_id: int
+    to_chat_id: int
+    topic_id: int | None = None
+    schedule_date_utc: int | None = None
+    idempotency_ref: str | None = None
+
+
+class ForwardResponse(BaseModel):
+    accepted: bool
+    temp_message_id: int | None = None
+    scheduled_message_id: int | None = None
+    error_code: str | None = None
+    retry_after_seconds: int | None = None
+    error_detail: str | None = None
+
+
+class CancelScheduledRequest(BaseModel):
+    chat_id: int
+    scheduled_message_id: int
+
+
+class CancelScheduledResponse(BaseModel):
+    cancelled: bool
+    already_missing: bool
+    error_code: str | None = None

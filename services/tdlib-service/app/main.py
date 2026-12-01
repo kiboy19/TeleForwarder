@@ -17,10 +17,14 @@ from app.config import Settings, get_settings
 from app.logging_utils import configure_json_logging
 from app.schemas import (
     AuthStateResponse,
+    CancelScheduledRequest,
+    CancelScheduledResponse,
     ChatsResponse,
     ChatSummary,
     CodeRequest,
     ConnectRequest,
+    ForwardRequest,
+    ForwardResponse,
     ForumTopicsResponse,
     ForumTopicSummary,
     MessagesResponse,
@@ -399,6 +403,103 @@ def create_app(
             )
         except HTTPException:
             raise
+        except Exception as exc:
+            raise _handle_manager_error(exc) from exc
+
+    @app.post(
+        "/accounts/{account_id}/forward",
+        response_model=ForwardResponse,
+        dependencies=[Depends(require_internal_token)],
+    )
+    async def forward_message(account_id: UUID, body: ForwardRequest) -> ForwardResponse:
+        options: dict[str, Any] = {"@type": "messageSendOptions"}
+        if body.schedule_date_utc is not None:
+            options["scheduling_state"] = {
+                "@type": "messageSchedulingStateSendAtDate",
+                "send_date": body.schedule_date_utc,
+            }
+
+        query: dict[str, Any] = {
+            "@type": "forwardMessages",
+            "chat_id": body.to_chat_id,
+            "from_chat_id": body.from_chat_id,
+            "message_ids": [body.message_id],
+            "options": options,
+            "send_copy": False,
+            "remove_caption": False,
+        }
+        if body.topic_id is not None:
+            query["message_thread_id"] = body.topic_id
+
+        try:
+            res = await manager.send_request(account_id, query)
+            msgs = res.get("messages") or []
+            first = msgs[0] if msgs and msgs[0] else None
+            if first is None:
+                return ForwardResponse(
+                    accepted=False,
+                    error_code="TDLIB_ERROR",
+                    error_detail="TDLib returned empty messages list on forward",
+                )
+            msg_id = int(first["id"])
+            is_scheduled = first.get("scheduling_state") is not None
+            return ForwardResponse(
+                accepted=True,
+                temp_message_id=msg_id,
+                scheduled_message_id=msg_id if is_scheduled else None,
+            )
+        except TdLibRequestError as exc:
+            return ForwardResponse(
+                accepted=False,
+                error_code=exc.mapped.error_code,
+                retry_after_seconds=exc.mapped.retry_after_seconds,
+                error_detail=exc.mapped.error_detail,
+            )
+        except Exception as exc:
+            raise _handle_manager_error(exc) from exc
+
+    @app.post(
+        "/accounts/{account_id}/scheduled/cancel",
+        response_model=CancelScheduledResponse,
+        dependencies=[Depends(require_internal_token)],
+    )
+    async def cancel_scheduled_message(
+        account_id: UUID, body: CancelScheduledRequest
+    ) -> CancelScheduledResponse:
+        try:
+            sched_res = await manager.send_request(
+                account_id,
+                {"@type": "getChatScheduledMessages", "chat_id": body.chat_id},
+            )
+            scheduled_ids = {
+                int(m["id"]) for m in (sched_res.get("messages") or []) if m and "id" in m
+            }
+            if body.scheduled_message_id not in scheduled_ids:
+                return CancelScheduledResponse(
+                    cancelled=False, already_missing=True, error_code=None
+                )
+
+            manager.mark_client_initiated_cancel(
+                account_id, body.chat_id, body.scheduled_message_id
+            )
+            await manager.send_request(
+                account_id,
+                {
+                    "@type": "deleteMessages",
+                    "chat_id": body.chat_id,
+                    "message_ids": [body.scheduled_message_id],
+                    "revoke": True,
+                },
+            )
+            return CancelScheduledResponse(
+                cancelled=True, already_missing=False, error_code=None
+            )
+        except TdLibRequestError as exc:
+            return CancelScheduledResponse(
+                cancelled=False,
+                already_missing=False,
+                error_code=exc.mapped.error_code,
+            )
         except Exception as exc:
             raise _handle_manager_error(exc) from exc
 
