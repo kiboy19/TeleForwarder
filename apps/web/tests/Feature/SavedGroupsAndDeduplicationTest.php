@@ -1,0 +1,117 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\SavedGroup;
+use App\Models\Tag;
+use App\Models\TelegramAccount;
+use App\Models\User;
+use App\Services\TargetDeduplicator;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class SavedGroupsAndDeduplicationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_groups_and_tags_are_isolated_per_account_and_duplicate_save_is_handled_cleanly(): void
+    {
+        $owner = User::factory()->create();
+        $accA = TelegramAccount::create(['label' => 'A', 'auth_status' => 'ready', 'session_key_encrypted' => 'kA']);
+        $accB = TelegramAccount::create(['label' => 'B', 'auth_status' => 'ready', 'session_key_encrypted' => 'kB']);
+
+        // Save forum group with topic + non-forum group without topic on Account A
+        $this->actingAs($owner)->post("/accounts/{$accA->id}/groups", [
+            'chat_id' => -1001987654321,
+            'topic_id' => 4294967296,
+            'chat_title' => 'LPM Forum',
+            'topic_title' => 'Lapak Promo',
+            'is_forum' => true,
+            'posting_rules_note' => 'Maks 1x/jam',
+        ])->assertRedirect();
+
+        $this->actingAs($owner)->post("/accounts/{$accA->id}/groups", [
+            'chat_id' => -1001111111111,
+            'topic_id' => null,
+            'chat_title' => 'LPM Biasa',
+            'is_forum' => false,
+        ])->assertRedirect();
+
+        // Duplicate non-forum group save on Account A must NOT 500 or create a duplicate row
+        $this->actingAs($owner)->post("/accounts/{$accA->id}/groups", [
+            'chat_id' => -1001111111111,
+            'topic_id' => null,
+            'chat_title' => 'LPM Biasa',
+            'is_forum' => false,
+        ])->assertSessionHasErrors('chat_id');
+
+        $this->assertSame(2, SavedGroup::where('telegram_account_id', $accA->id)->count());
+
+        // Cross-account IDOR: attempting to toggle Account A's group via Account B URL -> 404
+        $groupA = SavedGroup::where('telegram_account_id', $accA->id)->firstOrFail();
+        $this->actingAs($owner)
+            ->post("/accounts/{$accB->id}/groups/{$groupA->id}/toggle")
+            ->assertNotFound();
+
+        // Cross-account tag creation & IDOR delete check
+        $this->actingAs($owner)->post("/accounts/{$accA->id}/tags", ['name' => 'LPM Pagi'])->assertRedirect();
+        $tagA = Tag::where('telegram_account_id', $accA->id)->firstOrFail();
+        $this->actingAs($owner)->delete("/accounts/{$accB->id}/tags/{$tagA->id}")->assertNotFound();
+    }
+
+    public function test_deduplicator_counts_overlapping_tags_once_and_excludes_inactive_or_other_account(): void
+    {
+        $accA = TelegramAccount::create(['label' => 'A', 'auth_status' => 'ready', 'session_key_encrypted' => 'kA']);
+        $accB = TelegramAccount::create(['label' => 'B', 'auth_status' => 'ready', 'session_key_encrypted' => 'kB']);
+
+        $g1 = SavedGroup::create([
+            'telegram_account_id' => $accA->id,
+            'chat_id' => -1001987654321,
+            'topic_id' => 4294967296,
+            'chat_title' => 'LPM Forum',
+            'topic_title' => 'Lapak',
+            'is_forum' => true,
+            'is_active' => true,
+        ]);
+        $g2 = SavedGroup::create([
+            'telegram_account_id' => $accA->id,
+            'chat_id' => -1001111111111,
+            'topic_id' => null,
+            'chat_title' => 'LPM Biasa',
+            'is_forum' => false,
+            'is_active' => true,
+        ]);
+        $gInactive = SavedGroup::create([
+            'telegram_account_id' => $accA->id,
+            'chat_id' => -1003333333333,
+            'topic_id' => null,
+            'chat_title' => 'LPM Nonaktif',
+            'is_forum' => false,
+            'is_active' => false,
+        ]);
+        $gOther = SavedGroup::create([
+            'telegram_account_id' => $accB->id,
+            'chat_id' => -1004444444444,
+            'topic_id' => null,
+            'chat_title' => 'LPM Akun B',
+            'is_forum' => false,
+            'is_active' => true,
+        ]);
+
+        $tagPagi = Tag::create(['telegram_account_id' => $accA->id, 'name' => 'LPM Pagi']);
+        $tagUtama = Tag::create(['telegram_account_id' => $accA->id, 'name' => 'LPM Utama']);
+        // g1 belongs to BOTH overlapping tags; gInactive belongs to tagPagi
+        $g1->tags()->attach([$tagPagi->id, $tagUtama->id]);
+        $g2->tags()->attach([$tagUtama->id]);
+        $gInactive->tags()->attach([$tagPagi->id]);
+
+        $resolved = app(TargetDeduplicator::class)->resolve(
+            $accA,
+            savedGroupIds: [$g1->id, $gOther->id, $gInactive->id],
+            tagIds: [$tagPagi->id, $tagUtama->id],
+        );
+
+        $this->assertCount(2, $resolved);
+        $this->assertEqualsCanonicalizing([$g1->id, $g2->id], $resolved->pluck('id')->all());
+    }
+}

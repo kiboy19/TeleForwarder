@@ -3,6 +3,8 @@
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Internal\TdlibWebhookController;
+use App\Http\Controllers\SavedGroupController;
+use App\Http\Controllers\TagController;
 use App\Http\Middleware\VerifyTdlibWebhook;
 use Illuminate\Support\Facades\Route;
 
@@ -33,7 +35,19 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/accounts/{account}/resume-queue', [AccountController::class, 'resumeQueue'])->name('accounts.resume-queue');
     Route::post('/accounts/{account}/cancel-queue', [AccountController::class, 'cancelQueue'])->name('accounts.cancel-queue');
 
-    // Placeholder groups route replaced in Task 5
-    Route::get('/groups', fn () => redirect()->route('accounts.index'))->name('groups.landing');
-    Route::get('/accounts/{account}/groups', fn () => response('Groups Placeholder', 200))->name('groups.index');
+    Route::get('/groups', [SavedGroupController::class, 'landing'])->name('groups.landing');
+
+    Route::scopeBindings()->group(function (): void {
+        Route::get('/accounts/{account}/groups', [SavedGroupController::class, 'index'])->name('groups.index');
+        Route::get('/accounts/{account}/groups/telegram-chats', [SavedGroupController::class, 'telegramChats'])->name('groups.telegram-chats');
+        Route::get('/accounts/{account}/groups/telegram-chats/{chatId}/topics', [SavedGroupController::class, 'telegramTopics'])
+            ->where('chatId', '-?[0-9]+')
+            ->name('groups.telegram-topics');
+        Route::post('/accounts/{account}/groups', [SavedGroupController::class, 'store'])->name('groups.store');
+        Route::patch('/accounts/{account}/groups/{savedGroup}', [SavedGroupController::class, 'update'])->name('groups.update');
+        Route::post('/accounts/{account}/groups/{savedGroup}/toggle', [SavedGroupController::class, 'toggle'])->name('groups.toggle');
+
+        Route::post('/accounts/{account}/tags', [TagController::class, 'store'])->name('tags.store');
+        Route::delete('/accounts/{account}/tags/{tag}', [TagController::class, 'destroy'])->name('tags.destroy');
+    });
 });
