@@ -29,8 +29,8 @@ WORKDIR /src/tdlib/build
 RUN cmake -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_INSTALL_PREFIX=/usr/local \
           .. \
-    && cmake --build . --target tdjson -j"$(nproc)" \
-    && cmake --install .
+    && cmake --build . --target tdjson -j"$(nproc)"
+RUN mkdir -p /usr/local/lib && cp -a libtdjson.so* /usr/local/lib/
 
 FROM python:3.12-slim-bookworm AS runtime
 
