@@ -81,6 +81,7 @@ class ProcessAccountJoinQueueJobTest extends TestCase
 
         for ($i = 0; $i < 4; $i++) {
             (new ProcessAccountJoinQueueJob($acc->id))->handle(app(TdlibClient::class), app(TelegramErrorPolicy::class));
+            $this->travel(65)->seconds();
         }
 
         $this->assertSame('joined', $items[0]->fresh()->status);

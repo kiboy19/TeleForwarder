@@ -239,8 +239,10 @@ class TdlibClient
     /** @return array<string, mixed> */
     public function joinByLink(string $accountId, string $link, string $linkKind): array
     {
+        $timeout = max(50, (int) config('rajahemat.tdlib_timeout_seconds', 20));
+
         return $this->parseJson(
-            $this->send(fn () => $this->http()->post("/accounts/{$accountId}/chats/join-link", [
+            $this->send(fn () => $this->http()->timeout($timeout)->post("/accounts/{$accountId}/chats/join-link", [
                 'link' => $link,
                 'link_kind' => $linkKind,
             ]))

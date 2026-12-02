@@ -49,7 +49,9 @@ class SyncTdlibClientsCommand extends Command
                 // Do not downgrade DB 'ready' to transient 'connecting' on a slow cold boot.
                 if (in_array($status, ['revoked', 'awaiting_phone', 'error'], true)) {
                     $updates = ['auth_status' => $status === 'awaiting_phone' ? 'revoked' : $status];
-                    if ($account->dispatchTargets()->where('dispatch_targets.status', 'pending')->exists()) {
+                    $hasPending = $account->dispatchTargets()->where('dispatch_targets.status', 'pending')->exists()
+                        || $account->groupJoinItems()->where('status', 'pending')->exists();
+                    if ($hasPending) {
                         $updates['is_queue_paused'] = true;
                         $updates['pause_reason'] = 'session_revoked';
                     }

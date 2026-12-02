@@ -750,18 +750,61 @@ def create_app(
                 detail=f"Account is not ready (status: {session.auth_status})",
             )
 
-        async def _detect_forum(chat_obj: dict[str, Any]) -> bool:
-            ctype_obj = chat_obj.get("type") or {}
-            if ctype_obj.get("@type") == "chatTypeSupergroup" and ctype_obj.get("supergroup_id"):
-                try:
-                    sg = await manager.send_request(
-                        account_id,
-                        {"@type": "getSupergroup", "supergroup_id": int(ctype_obj["supergroup_id"])},
-                    )
-                    return bool(sg.get("is_forum", False))
-                except Exception:
-                    return False
+        def _status_is_member(status_obj: dict[str, Any] | None) -> bool:
+            st = (status_obj or {}).get("@type", "")
+            if st in (
+                "chatMemberStatusMember",
+                "chatMemberStatusAdministrator",
+                "chatMemberStatusCreator",
+            ):
+                return True
+            if st == "chatMemberStatusRestricted":
+                return bool((status_obj or {}).get("is_member", False))
             return False
+
+        async def _inspect_chat(chat_obj: dict[str, Any]) -> tuple[bool, bool, bool]:
+            """Returns (is_group, is_member, is_forum)."""
+            ctype_obj = chat_obj.get("type") or {}
+            ctype = ctype_obj.get("@type", "")
+
+            if ctype in ("chatTypePrivate", "chatTypeSecret"):
+                return (False, False, False)
+
+            if ctype == "chatTypeSupergroup":
+                if bool(ctype_obj.get("is_channel", False)):
+                    return (False, False, False)
+                sg_id = ctype_obj.get("supergroup_id")
+                if sg_id:
+                    try:
+                        sg = await manager.send_request(
+                            account_id,
+                            {"@type": "getSupergroup", "supergroup_id": int(sg_id)},
+                        )
+                        if bool(sg.get("is_channel", False)):
+                            return (False, False, False)
+                        return (
+                            True,
+                            _status_is_member(sg.get("status")),
+                            bool(sg.get("is_forum", False)),
+                        )
+                    except TdLibRequestError:
+                        return (True, False, False)
+                return (True, False, False)
+
+            if ctype == "chatTypeBasicGroup":
+                bg_id = ctype_obj.get("basic_group_id")
+                if bg_id:
+                    try:
+                        bg = await manager.send_request(
+                            account_id,
+                            {"@type": "getBasicGroup", "basic_group_id": int(bg_id)},
+                        )
+                        return (True, _status_is_member(bg.get("status")), False)
+                    except TdLibRequestError:
+                        return (True, False, False)
+                return (True, False, False)
+
+            return (False, False, False)
 
         if body.link_kind == "invite_link":
             info_title: str | None = None
@@ -781,14 +824,40 @@ def create_app(
                 raise _handle_manager_error(exc) from exc
 
             info_title = str(info.get("title") or "") or None
-            existing_chat_id = int(info.get("chat_id") or 0)
-            if existing_chat_id != 0:
+            invite_chat_type = (info.get("type") or {}).get("@type", "")
+            if invite_chat_type == "inviteLinkChatTypeChannel":
                 return JoinByLinkResponse(
-                    outcome="already_member",
-                    chat_id=existing_chat_id,
+                    outcome="failed",
                     chat_title=info_title,
-                    is_forum=bool(info.get("is_forum", False)),
+                    error_code="NOT_A_GROUP",
+                    error_detail="Link mengarah ke channel broadcast, bukan grup Telegram.",
                 )
+
+            existing_chat_id = int(info.get("chat_id") or 0)
+            accessible_for = int(info.get("accessible_for") or 0)
+            if existing_chat_id != 0 and accessible_for == 0:
+                try:
+                    existing_chat = await manager.send_request(
+                        account_id, {"@type": "getChat", "chat_id": existing_chat_id}
+                    )
+                    is_group, is_member, is_forum = await _inspect_chat(existing_chat)
+                    if not is_group:
+                        return JoinByLinkResponse(
+                            outcome="failed",
+                            chat_id=existing_chat_id,
+                            chat_title=info_title,
+                            error_code="NOT_A_GROUP",
+                            error_detail="Link mengarah ke channel broadcast/akun pribadi, bukan grup Telegram.",
+                        )
+                    if is_member:
+                        return JoinByLinkResponse(
+                            outcome="already_member",
+                            chat_id=existing_chat_id,
+                            chat_title=str(existing_chat.get("title") or "") or info_title,
+                            is_forum=is_forum,
+                        )
+                except TdLibRequestError:
+                    pass
 
             try:
                 joined_chat = await manager.send_request(
@@ -816,15 +885,17 @@ def create_app(
             except Exception as exc:
                 raise _handle_manager_error(exc) from exc
 
+            _, _, joined_is_forum = await _inspect_chat(joined_chat)
             return JoinByLinkResponse(
                 outcome="joined",
                 chat_id=int(joined_chat["id"]) if joined_chat.get("id") is not None else None,
                 chat_title=str(joined_chat.get("title") or "") or info_title,
-                is_forum=await _detect_forum(joined_chat),
+                is_forum=joined_is_forum,
             )
 
         # public_username flow
-        username = body.link.strip().rstrip("/").split("/")[-1].lstrip("@")
+        raw_link = body.link.strip().split("#", 1)[0].split("?", 1)[0]
+        username = raw_link.rstrip("/").split("/")[-1].lstrip("@")
         try:
             chat = await manager.send_request(
                 account_id,
@@ -842,40 +913,24 @@ def create_app(
 
         chat_id = int(chat["id"])
         chat_title = str(chat.get("title") or "") or None
-        ctype_obj = chat.get("type") or {}
-        ctype = ctype_obj.get("@type", "")
+        is_group, is_member, is_forum = await _inspect_chat(chat)
 
-        if ctype in ("chatTypePrivate", "chatTypeSecret"):
+        if not is_group:
             return JoinByLinkResponse(
                 outcome="failed",
                 chat_id=chat_id,
                 chat_title=chat_title,
                 error_code="NOT_A_GROUP",
-                error_detail="Username mengarah ke akun pribadi/bot, bukan grup Telegram.",
+                error_detail="Link mengarah ke channel broadcast, akun pribadi, atau bot (bukan grup Telegram).",
             )
 
-        is_forum = False
-        if ctype == "chatTypeSupergroup" and ctype_obj.get("supergroup_id"):
-            try:
-                sg = await manager.send_request(
-                    account_id,
-                    {"@type": "getSupergroup", "supergroup_id": int(ctype_obj["supergroup_id"])},
-                )
-                is_forum = bool(sg.get("is_forum", False))
-                member_status = (sg.get("status") or {}).get("@type", "")
-                if member_status in (
-                    "chatMemberStatusMember",
-                    "chatMemberStatusAdministrator",
-                    "chatMemberStatusCreator",
-                ):
-                    return JoinByLinkResponse(
-                        outcome="already_member",
-                        chat_id=chat_id,
-                        chat_title=chat_title,
-                        is_forum=is_forum,
-                    )
-            except TdLibRequestError:
-                pass
+        if is_member:
+            return JoinByLinkResponse(
+                outcome="already_member",
+                chat_id=chat_id,
+                chat_title=chat_title,
+                is_forum=is_forum,
+            )
 
         try:
             await manager.send_request(account_id, {"@type": "joinChat", "chat_id": chat_id})

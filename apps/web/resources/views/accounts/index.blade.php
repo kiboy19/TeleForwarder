@@ -70,7 +70,12 @@
                     @if ($account->is_queue_paused)
                         <div class="mt-3 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-800">
                             <div class="font-medium">
-                                Antrean dijeda ({{ $account->pause_reason ?? 'interupsi' }}) — {{ $account->pending_targets_count }} target Menunggu tertunda.
+                                Antrean dijeda ({{ $account->pause_reason ?? 'interupsi' }}) —
+                                {{ $account->pending_targets_count }} target kirim
+                                @if (($account->pending_joins_count ?? 0) > 0)
+                                    &amp; {{ $account->pending_joins_count }} antrean join
+                                @endif
+                                Menunggu tertunda.
                             </div>
                             <div class="flex flex-wrap gap-2 mt-2">
                                 @if ($account->auth_status === 'ready')

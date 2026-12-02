@@ -208,7 +208,25 @@ class FakeTdBackend:
             return
 
         if qtype == "getChat":
-            cid = query["chat_id"]
+            cid = int(query["chat_id"])
+            for info in self.invite_links.values():
+                if int(info.get("chat_id", 0)) == cid and cid not in (-1001987654321, -1002222222222):
+                    self._reply(
+                        client_id,
+                        extra,
+                        {
+                            "@type": "chat",
+                            "id": cid,
+                            "title": str(info.get("title", "Invite Group")),
+                            "type": {
+                                "@type": "chatTypeSupergroup",
+                                "supergroup_id": abs(cid),
+                                "is_channel": bool(info.get("is_channel", False)),
+                            },
+                            "permissions": {"can_send_photos": True, "can_send_basic_messages": True},
+                        },
+                    )
+                    return
             if cid == -1001987654321:
                 self._reply(
                     client_id,
@@ -259,6 +277,9 @@ class FakeTdBackend:
             sg_id = int(query["supergroup_id"])
             for info in self.public_chats.values():
                 if int(info.get("supergroup_id", -1)) == sg_id:
+                    status_obj: dict[str, Any] = {"@type": info.get("member_status", "chatMemberStatusLeft")}
+                    if "is_member" in info:
+                        status_obj["is_member"] = bool(info["is_member"])
                     self._reply(
                         client_id,
                         extra,
@@ -266,23 +287,25 @@ class FakeTdBackend:
                             "@type": "supergroup",
                             "id": sg_id,
                             "is_forum": bool(info.get("is_forum", False)),
-                            "is_channel": False,
-                            "status": {"@type": info.get("member_status", "chatMemberStatusLeft")},
+                            "is_channel": bool(info.get("is_channel", False)),
+                            "status": status_obj,
                         },
                     )
                     return
             for info in self.invite_links.values():
                 joined_cid = int(info.get("joined_chat_id", 0))
-                if joined_cid != 0 and abs(joined_cid) == sg_id:
+                existing_cid = int(info.get("chat_id", 0))
+                if (joined_cid != 0 and abs(joined_cid) == sg_id) or (existing_cid != 0 and abs(existing_cid) == sg_id):
+                    default_status = "chatMemberStatusMember" if existing_cid != 0 and int(info.get("accessible_for", 0)) == 0 else "chatMemberStatusLeft"
                     self._reply(
                         client_id,
                         extra,
                         {
                             "@type": "supergroup",
                             "id": sg_id,
-                            "is_forum": bool(info.get("is_forum", False)),
-                            "is_channel": False,
-                            "status": {"@type": "chatMemberStatusMember"},
+                            "is_forum": bool(info.get("is_forum", False)) or sg_id == 1987654321,
+                            "is_channel": bool(info.get("is_channel", False)),
+                            "status": {"@type": info.get("member_status", default_status)},
                         },
                     )
                     return
@@ -294,6 +317,7 @@ class FakeTdBackend:
                     "id": sg_id,
                     "is_forum": sg_id == 1987654321,
                     "is_channel": sg_id == 2222222222,
+                    "status": {"@type": "chatMemberStatusMember"},
                 },
             )
             return
@@ -348,7 +372,7 @@ class FakeTdBackend:
                         "type": {
                             "@type": "chatTypeSupergroup",
                             "supergroup_id": int(info["supergroup_id"]),
-                            "is_channel": False,
+                            "is_channel": bool(info.get("is_channel", False)),
                         },
                     },
                 )
@@ -375,14 +399,16 @@ class FakeTdBackend:
                 code, msg = info["check_error"]
                 self._reply(client_id, extra, {"@type": "error", "code": code, "message": msg})
                 return
+            chat_type_str = "inviteLinkChatTypeChannel" if info.get("is_channel") else "inviteLinkChatTypeSupergroup"
             self._reply(
                 client_id,
                 extra,
                 {
                     "@type": "chatInviteLinkInfo",
                     "chat_id": int(info.get("chat_id", 0)),
+                    "accessible_for": int(info.get("accessible_for", 0)),
+                    "type": {"@type": chat_type_str},
                     "title": str(info.get("title", "Invite Group")),
-                    "is_forum": bool(info.get("is_forum", False)),
                 },
             )
             return

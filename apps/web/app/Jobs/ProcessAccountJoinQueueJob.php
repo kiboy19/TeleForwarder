@@ -66,6 +66,15 @@ class ProcessAccountJoinQueueJob implements ShouldQueue
             return;
         }
 
+        // Account-level pacing gate: prevents multiple concurrent job chains from bypassing anti-ban delay.
+        $nowUtc = CarbonImmutable::now('UTC');
+        $nextAllowedTs = (int) Cache::get(self::pacingCacheKey($account->id), 0);
+        if ($nextAllowedTs > $nowUtc->getTimestamp()) {
+            self::dispatch($this->accountId)->delay(CarbonImmutable::createFromTimestampUTC($nextAllowedTs));
+
+            return;
+        }
+
         /** @var GroupJoinItem|null $item */
         $item = DB::transaction(function () use ($account): ?GroupJoinItem {
             $now = CarbonImmutable::now('UTC');
@@ -100,6 +109,23 @@ class ProcessAccountJoinQueueJob implements ShouldQueue
         try {
             $res = $tdlib->joinByLink($account->id, $item->normalized_link, $item->link_kind);
         } catch (TdlibServiceException $e) {
+            $isTransient = in_array($e->statusCode, [0, 404, 409, 502, 503, 504], true)
+                || $e->errorCode === 'TDLIB_UNREACHABLE';
+
+            if ($isTransient && $item->attempt_count < 3) {
+                $retryAt = CarbonImmutable::now('UTC')->addSeconds(15);
+                $item->update([
+                    'status' => 'pending',
+                    'locked_at' => null,
+                    'next_retry_at' => $retryAt,
+                    'error_code' => $e->errorCode,
+                    'error_message' => 'Layanan Telegram sedang menyambung ulang. Mencoba otomatis dalam 15 detik.',
+                ]);
+                self::dispatch($account->id)->delay($retryAt);
+
+                return;
+            }
+
             $this->markFailed($item, $e->errorCode, $e->getMessage() ?: $policy->humanMessage($e->errorCode));
             $this->scheduleNextIfPending($account, heavyJoinPacing: false);
 
@@ -178,8 +204,8 @@ class ProcessAccountJoinQueueJob implements ShouldQueue
                     $this->markFailed($locked, 'CHANNELS_TOO_MUCH', $msg, $resolvedChatId, $resolvedChatTitle);
                 }
 
+                // Account-wide Telegram group quota reached: fail all pending join items across all batches.
                 $siblings = GroupJoinItem::query()
-                    ->where('group_join_batch_id', $item->group_join_batch_id)
                     ->where('telegram_account_id', $item->telegram_account_id)
                     ->where('id', '!=', $item->id)
                     ->where('status', 'pending')
@@ -190,8 +216,6 @@ class ProcessAccountJoinQueueJob implements ShouldQueue
                     $this->markFailed($sibling, 'CHANNELS_TOO_MUCH', $msg);
                 }
             });
-
-            $this->scheduleNextIfPending($account, heavyJoinPacing: false);
 
             return;
         }
@@ -218,8 +242,25 @@ class ProcessAccountJoinQueueJob implements ShouldQueue
         ]);
     }
 
+    public static function pacingCacheKey(string $accountId): string
+    {
+        return "tg_join_next_at:{$accountId}";
+    }
+
     private function scheduleNextIfPending(TelegramAccount $account, bool $heavyJoinPacing): void
     {
+        if ($heavyJoinPacing) {
+            $min = max(1, (int) config('rajahemat.join_pacing_min_sec', 30));
+            $max = max($min, (int) config('rajahemat.join_pacing_max_sec', 60));
+        } else {
+            $min = max(1, (int) config('rajahemat.join_error_pacing_min_sec', 5));
+            $max = max($min, (int) config('rajahemat.join_error_pacing_max_sec', 10));
+        }
+
+        $delaySec = random_int($min, $max);
+        $nextAllowedTs = CarbonImmutable::now('UTC')->getTimestamp() + $delaySec;
+        Cache::put(self::pacingCacheKey($account->id), $nextAllowedTs, $delaySec + 60);
+
         $account->refresh();
         if ($account->auth_status !== 'ready' || $account->is_queue_paused || $account->archived_at !== null) {
             return;
@@ -230,14 +271,6 @@ class ProcessAccountJoinQueueJob implements ShouldQueue
             return;
         }
 
-        if ($heavyJoinPacing) {
-            $min = max(1, (int) config('rajahemat.join_pacing_min_sec', 30));
-            $max = max($min, (int) config('rajahemat.join_pacing_max_sec', 60));
-        } else {
-            $min = max(1, (int) config('rajahemat.join_error_pacing_min_sec', 5));
-            $max = max($min, (int) config('rajahemat.join_error_pacing_max_sec', 10));
-        }
-
-        self::dispatch($account->id)->delay(random_int($min, $max));
+        self::dispatch($account->id)->delay($delaySec);
     }
 }

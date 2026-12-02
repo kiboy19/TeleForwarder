@@ -37,7 +37,7 @@ class TelegramLinkParser
                 continue;
             }
 
-            $dedupeKey = $parsed['normalized_link'];
+            $dedupeKey = $parsed['dedupe_key'];
             if (isset($seen[$dedupeKey])) {
                 $duplicates++;
 
@@ -82,20 +82,23 @@ class TelegramLinkParser
     }
 
     /**
-     * @return array{normalized_link: string, link_kind: string}|null
+     * @return array{normalized_link: string, link_kind: string, dedupe_key: string}|null
      */
     private function parseSingle(string $raw): ?array
     {
-        // @username format
+        // @username format (Telegram requires 5-32 characters starting with a letter)
         if (str_starts_with($raw, '@')) {
             $username = substr($raw, 1);
-            if (preg_match('/^[A-Za-z][A-Za-z0-9_]{3,31}$/', $username) !== 1) {
+            if (preg_match('/^[A-Za-z][A-Za-z0-9_]{4,31}$/', $username) !== 1) {
                 return null;
             }
 
+            $normalized = 'https://t.me/'.strtolower($username);
+
             return [
-                'normalized_link' => 'https://t.me/'.strtolower($username),
+                'normalized_link' => $normalized,
                 'link_kind' => 'public_username',
+                'dedupe_key' => $normalized,
             ];
         }
 
@@ -104,32 +107,38 @@ class TelegramLinkParser
             return null;
         }
 
-        $path = trim(explode('?', $m[1], 2)[0], '/');
+        $withoutFragmentOrQuery = preg_split('/[?#]/', $m[1], 2)[0] ?? '';
+        $path = trim($withoutFragmentOrQuery, '/');
         if ($path === '') {
             return null;
         }
 
-        // Invite link: +Hash
-        if (preg_match('/^\+([A-Za-z0-9_-]{8,64})$/', $path, $im) === 1) {
+        // Invite link: +Hash (allow = padding in base64url hashes)
+        if (preg_match('/^\+([A-Za-z0-9_=-]{8,64})$/', $path, $im) === 1) {
             return [
                 'normalized_link' => 'https://t.me/+'.$im[1],
                 'link_kind' => 'invite_link',
+                'dedupe_key' => 'invite:'.$im[1],
             ];
         }
 
-        // Legacy invite link: joinchat/Hash
-        if (preg_match('#^joinchat/([A-Za-z0-9_-]{8,64})$#i', $path, $jm) === 1) {
+        // Legacy invite link: joinchat/Hash (deduplicates identically with +Hash)
+        if (preg_match('#^joinchat/([A-Za-z0-9_=-]{8,64})$#i', $path, $jm) === 1) {
             return [
                 'normalized_link' => 'https://t.me/joinchat/'.$jm[1],
                 'link_kind' => 'invite_link',
+                'dedupe_key' => 'invite:'.$jm[1],
             ];
         }
 
-        // Public username: single segment without extra subpaths (e.g. rejects t.me/group/123)
-        if (preg_match('/^[A-Za-z][A-Za-z0-9_]{3,31}$/', $path) === 1) {
+        // Public username: single segment 5-32 chars without extra subpaths
+        if (preg_match('/^[A-Za-z][A-Za-z0-9_]{4,31}$/', $path) === 1) {
+            $normalized = 'https://t.me/'.strtolower($path);
+
             return [
-                'normalized_link' => 'https://t.me/'.strtolower($path),
+                'normalized_link' => $normalized,
                 'link_kind' => 'public_username',
+                'dedupe_key' => $normalized,
             ];
         }
 

@@ -185,3 +185,81 @@ def test_join_public_username_handles_joined_already_member_not_a_group_and_floo
             json={"link": "https://t.me/lpm_publik_baru", "link_kind": "public_username"},
         )
         assert r6.status_code == 401
+
+
+def test_review_fixes_invite_accessible_for_restricted_member_and_channel_rejection(
+    fake_backend, test_settings, webhook_recorder
+):
+    app = create_app(settings=test_settings, backend=fake_backend, webhook=webhook_recorder.dispatcher)
+    headers = {"X-Internal-Token": test_settings.internal_token}
+
+    with TestClient(app) as client:
+        acc = _connect_ready(client, headers)
+
+        # C1a: Invite link with chat_id != 0 BUT accessible_for > 0 (preview access, not member yet) MUST still join!
+        fake_backend.invite_links["https://t.me/+PreviewOnly123"] = {
+            "chat_id": -1007770001,
+            "accessible_for": 300,
+            "title": "LPM Preview Access",
+            "joined_chat_id": -1007770001,
+            "is_forum": False,
+        }
+        r_preview = client.post(
+            f"/accounts/{acc}/chats/join-link",
+            json={"link": "https://t.me/+PreviewOnly123", "link_kind": "invite_link"},
+            headers=headers,
+        )
+        assert r_preview.status_code == 200
+        assert r_preview.json()["outcome"] == "joined"
+
+        # C1b: Already-member forum via invite link resolves is_forum=True via getChat+getSupergroup (not chatInviteLinkInfo.is_forum)
+        fake_backend.invite_links["https://t.me/+AlreadyForum123"] = {
+            "chat_id": -1001987654321,  # existing forum supergroup in FakeTdBackend
+            "accessible_for": 0,
+            "title": "LPM Rajahemat Forum",
+            "member_status": "chatMemberStatusMember",
+            "omit_is_forum_on_invite_info": True,
+        }
+        r_forum = client.post(
+            f"/accounts/{acc}/chats/join-link",
+            json={"link": "https://t.me/+AlreadyForum123", "link_kind": "invite_link"},
+            headers=headers,
+        )
+        assert r_forum.status_code == 200
+        assert r_forum.json()["outcome"] == "already_member"
+        assert r_forum.json()["is_forum"] is True
+
+        # I2a: chatMemberStatusRestricted with is_member=True is treated as already_member
+        fake_backend.public_chats["lpm_restricted_member"] = {
+            "chat_id": -1007770002,
+            "supergroup_id": 7770002,
+            "title": "LPM Restricted",
+            "is_forum": False,
+            "member_status": "chatMemberStatusRestricted",
+            "is_member": True,
+        }
+        r_rest = client.post(
+            f"/accounts/{acc}/chats/join-link",
+            json={"link": "https://t.me/lpm_restricted_member", "link_kind": "public_username"},
+            headers=headers,
+        )
+        assert r_rest.status_code == 200
+        assert r_rest.json()["outcome"] == "already_member"
+
+        # I2b: Broadcast channel rejected with NOT_A_GROUP
+        fake_backend.public_chats["channel_berita_only"] = {
+            "chat_id": -1007770003,
+            "supergroup_id": 7770003,
+            "title": "Channel Berita",
+            "is_forum": False,
+            "is_channel": True,
+            "member_status": "chatMemberStatusLeft",
+        }
+        r_chan = client.post(
+            f"/accounts/{acc}/chats/join-link",
+            json={"link": "https://t.me/channel_berita_only", "link_kind": "public_username"},
+            headers=headers,
+        )
+        assert r_chan.status_code == 200
+        assert r_chan.json()["outcome"] == "failed"
+        assert r_chan.json()["error_code"] == "NOT_A_GROUP"

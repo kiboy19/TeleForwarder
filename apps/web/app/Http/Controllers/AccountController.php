@@ -20,6 +20,7 @@ class AccountController extends Controller
                 'savedGroups as active_groups_count' => fn ($q) => $q->where('is_active', true),
                 'dispatchTargets as pending_targets_count' => fn ($q) => $q->where('dispatch_targets.status', 'pending'),
                 'dispatchTargets as scheduled_targets_count' => fn ($q) => $q->where('dispatch_targets.status', 'scheduled'),
+                'groupJoinItems as pending_joins_count' => fn ($q) => $q->where('status', 'pending'),
             ])
             ->orderBy('created_at')
             ->get();
