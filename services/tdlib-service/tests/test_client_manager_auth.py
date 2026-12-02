@@ -102,3 +102,44 @@ async def test_unexpected_session_revocation_marks_only_affected_account_and_emi
         )
     finally:
         manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_connect_account_sends_initial_request_to_activate_real_tdlib_client(
+    fake_backend, test_settings, webhook_recorder
+):
+    """Real libtdjson does not emit authorizationStateWaitTdlibParameters until the first request is sent."""
+    # Override create_client_id so it only emits WaitTdlibParameters upon first send() (like real libtdjson).
+    activated: set[int] = set()
+    orig_send = fake_backend.send
+
+    def lazy_create_client_id() -> int:
+        cid = fake_backend._next_client_id
+        fake_backend._next_client_id += 1
+        return cid
+
+    def activating_send(client_id: int, query: dict) -> None:
+        if client_id not in activated:
+            activated.add(client_id)
+            fake_backend._incoming.put(
+                {
+                    "@client_id": client_id,
+                    "@type": "updateAuthorizationState",
+                    "authorization_state": {"@type": "authorizationStateWaitTdlibParameters"},
+                }
+            )
+        orig_send(client_id, query)
+
+    fake_backend.create_client_id = lazy_create_client_id
+    fake_backend.send = activating_send
+
+    manager = ClientManager(fake_backend, test_settings, webhook_recorder.dispatcher)
+    manager.start()
+    try:
+        acc_id = uuid4()
+        state = await manager.connect_account(acc_id, "a2V5LXRlc3Q=")
+        assert state.auth_status == "awaiting_phone"
+        assert any(q.get("@type") == "getOption" for _, q in fake_backend.queries)
+        assert any(q.get("@type") == "setTdlibParameters" for _, q in fake_backend.queries)
+    finally:
+        manager.stop()

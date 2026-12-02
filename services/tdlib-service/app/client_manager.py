@@ -329,6 +329,7 @@ class ClientManager:
                         "api_hash": self._settings.telegram_api_hash,
                         "system_language_code": "id",
                         "device_model": "Rajahemat Server",
+                        "system_version": "Linux",
                         "application_version": "1.0.0",
                     },
                 )
@@ -339,6 +340,7 @@ class ClientManager:
                         "context": {
                             "account_id": session.account_id,
                             "error_code": exc.mapped.error_code,
+                            "error_detail": exc.mapped.error_detail,
                         }
                     },
                 )
@@ -460,7 +462,7 @@ class ClientManager:
         acc_str = str(account_id)
         existing = self._sessions.get(acc_str)
         if existing is not None:
-            if existing.auth_status not in ("disconnected", "revoked", "error"):
+            if existing.auth_status not in ("disconnected", "revoked", "error", "connecting"):
                 return existing
             await self._close_existing_session(existing)
 
@@ -474,6 +476,10 @@ class ClientManager:
         session = AccountSessionState(account_id=acc_str, client_id=client_id, auth_status="connecting")
         self._sessions[acc_str] = session
         self._client_to_account[client_id] = acc_str
+
+        # Real libtdjson does not activate a newly created client or emit
+        # updateAuthorizationState until the first request is sent to that client_id.
+        self._backend.send(client_id, {"@type": "getOption", "name": "version"})
 
         return await self._wait_for_auth_transition(session, previous="connecting")
 
