@@ -70,6 +70,11 @@ class TelegramAccount extends Model
         return $this->hasManyThrough(DispatchTarget::class, Dispatch::class);
     }
 
+    public function groupJoinItems(): HasMany
+    {
+        return $this->hasMany(GroupJoinItem::class);
+    }
+
     public function scopeActive(Builder $query): Builder
     {
         return $query->whereNull('archived_at');

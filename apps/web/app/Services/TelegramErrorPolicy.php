@@ -23,7 +23,14 @@ class TelegramErrorPolicy
             'SCHEDULE_TIME_PASSED' => 'Waktu jadwal sudah terlewat sebelum sempat didaftarkan ke Telegram. Buat pengiriman ulang atau kirim sekarang.',
             'SCHEDULE_DATE_INVALID' => 'Waktu jadwal ditolak Telegram (tidak valid atau terlalu dekat).',
             'TDLIB_UNREACHABLE' => 'Koneksi terputus saat menghubungi Telegram. Sedang diperiksa ulang; cek grup sebelum mencoba ulang.',
-            default => "Pengiriman gagal ({$errorCode}). Periksa rincian dan coba ulang jika diperlukan.",
+            'INVITE_HASH_EXPIRED' => 'Link undangan grup sudah kedaluwarsa atau dicabut oleh admin.',
+            'INVITE_HASH_INVALID', 'INVITE_HASH_EMPTY', 'CHAT_INVALID' => 'Link undangan grup tidak valid atau grup sudah tidak tersedia.',
+            'USERNAME_NOT_OCCUPIED', 'USERNAME_INVALID' => 'Username grup tidak ditemukan di Telegram.',
+            'NOT_A_GROUP' => 'Link mengarah ke akun pribadi atau bot, bukan grup Telegram.',
+            'CHANNELS_TOO_MUCH' => 'Batas maksimal jumlah grup/channel pada akun Telegram ini sudah penuh.',
+            'USERS_TOO_MUCH' => 'Jumlah anggota grup target sudah mencapai batas maksimal Telegram.',
+            'JOIN_INTERRUPTED' => 'Proses join terhenti saat server restart. Silakan buat batch join baru untuk link ini.',
+            default => "Proses gagal ({$errorCode}). Periksa rincian dan coba ulang jika diperlukan.",
         };
     }
 

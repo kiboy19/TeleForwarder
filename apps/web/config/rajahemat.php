@@ -13,4 +13,9 @@ return [
     'pacing_immediate_max_sec' => (int) env('RAJAHEMAT_PACING_IMMEDIATE_MAX_SEC', 7),
     'pacing_scheduled_min_sec' => (int) env('RAJAHEMAT_PACING_SCHEDULED_MIN_SEC', 1),
     'pacing_scheduled_max_sec' => (int) env('RAJAHEMAT_PACING_SCHEDULED_MAX_SEC', 3),
+    'join_pacing_min_sec' => (int) env('RAJAHEMAT_JOIN_PACING_MIN_SEC', 30),
+    'join_pacing_max_sec' => (int) env('RAJAHEMAT_JOIN_PACING_MAX_SEC', 60),
+    'join_error_pacing_min_sec' => (int) env('RAJAHEMAT_JOIN_ERROR_PACING_MIN_SEC', 5),
+    'join_error_pacing_max_sec' => (int) env('RAJAHEMAT_JOIN_ERROR_PACING_MAX_SEC', 10),
+    'join_max_links_per_batch' => (int) env('RAJAHEMAT_JOIN_MAX_LINKS_PER_BATCH', 30),
 ];

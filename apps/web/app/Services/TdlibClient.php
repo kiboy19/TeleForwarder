@@ -235,4 +235,15 @@ class TdlibClient
             $this->send(fn () => $this->http()->post("/accounts/{$accountId}/reconcile", $payload))
         );
     }
+
+    /** @return array<string, mixed> */
+    public function joinByLink(string $accountId, string $link, string $linkKind): array
+    {
+        return $this->parseJson(
+            $this->send(fn () => $this->http()->post("/accounts/{$accountId}/chats/join-link", [
+                'link' => $link,
+                'link_kind' => $linkKind,
+            ]))
+        );
+    }
 }
