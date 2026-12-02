@@ -39,6 +39,8 @@ from app.schemas import (
     PhotoMessageSummary,
     ReconcileRequest,
     ReconcileResponse,
+    ResolveChatLinksRequest,
+    ResolveChatLinksResponse,
     ResolveStoreBotRequest,
     ResolveStoreBotResponse,
     ScheduledMessagesResponse,
@@ -311,6 +313,7 @@ def create_app(
                 ctype_obj = chat.get("type") or {}
                 ctype = ctype_obj.get("@type", "")
 
+                chat_link: str | None = None
                 if ctype == "chatTypeBasicGroup":
                     is_forum = False
                     chat_kind = "basic_group"
@@ -328,6 +331,15 @@ def create_app(
                         continue
                     is_forum = bool(sg.get("is_forum", False))
                     chat_kind = "supergroup"
+                    usernames = sg.get("usernames") or {}
+                    active_names = usernames.get("active_usernames") or []
+                    uname = (
+                        usernames.get("editable_username")
+                        or (active_names[0] if active_names else None)
+                        or sg.get("username")
+                    )
+                    if isinstance(uname, str) and uname.strip():
+                        chat_link = f"https://t.me/{uname.strip().lstrip('@')}"
                 else:
                     continue
 
@@ -342,12 +354,89 @@ def create_app(
                         chat_type=chat_kind,
                         is_forum=is_forum,
                         can_send_photos=can_send_photos,
+                        chat_link=chat_link,
                     )
                 )
 
             return ChatsResponse(chats=results)
         except Exception as exc:
             raise _handle_manager_error(exc) from exc
+
+    @app.post(
+        "/accounts/{account_id}/chats/resolve-links",
+        response_model=ResolveChatLinksResponse,
+        dependencies=[Depends(require_internal_token)],
+    )
+    async def resolve_chat_links(
+        account_id: UUID, body: ResolveChatLinksRequest
+    ) -> ResolveChatLinksResponse:
+        session = manager.get_session(account_id)
+        if session is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Account is not connected",
+            )
+        if session.auth_status != "ready":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Account is not ready (status: {session.auth_status})",
+            )
+
+        links: dict[str, str | None] = {}
+        seen: set[int] = set()
+        for raw_cid in body.chat_ids:
+            cid = int(raw_cid)
+            if cid in seen:
+                continue
+            seen.add(cid)
+            resolved_link: str | None = None
+            try:
+                chat = await manager.send_request(account_id, {"@type": "getChat", "chat_id": cid})
+                ctype_obj = chat.get("type") or {}
+                ctype = ctype_obj.get("@type", "")
+
+                if ctype == "chatTypeSupergroup" and ctype_obj.get("supergroup_id"):
+                    sg_id = int(ctype_obj["supergroup_id"])
+                    sg = await manager.send_request(
+                        account_id, {"@type": "getSupergroup", "supergroup_id": sg_id}
+                    )
+                    usernames = sg.get("usernames") or {}
+                    active_names = usernames.get("active_usernames") or []
+                    uname = (
+                        usernames.get("editable_username")
+                        or (active_names[0] if active_names else None)
+                        or sg.get("username")
+                    )
+                    if isinstance(uname, str) and uname.strip():
+                        resolved_link = f"https://t.me/{uname.strip().lstrip('@')}"
+                    else:
+                        try:
+                            full = await manager.send_request(
+                                account_id,
+                                {"@type": "getSupergroupFullInfo", "supergroup_id": sg_id},
+                            )
+                            inv = (full.get("invite_link") or {}).get("invite_link")
+                            if isinstance(inv, str) and inv.strip():
+                                resolved_link = inv.strip()
+                        except TdLibRequestError:
+                            pass
+                elif ctype == "chatTypeBasicGroup" and ctype_obj.get("basic_group_id"):
+                    bg_id = int(ctype_obj["basic_group_id"])
+                    try:
+                        full = await manager.send_request(
+                            account_id,
+                            {"@type": "getBasicGroupFullInfo", "basic_group_id": bg_id},
+                        )
+                        inv = (full.get("invite_link") or {}).get("invite_link")
+                        if isinstance(inv, str) and inv.strip():
+                            resolved_link = inv.strip()
+                    except TdLibRequestError:
+                        pass
+            except TdLibRequestError:
+                resolved_link = None
+            links[str(cid)] = resolved_link
+
+        return ResolveChatLinksResponse(links=links)
 
     @app.get(
         "/accounts/{account_id}/chats/{chat_id}/topics",

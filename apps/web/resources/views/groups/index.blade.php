@@ -113,6 +113,7 @@
                             @csrf
                             <input type="hidden" name="chat_id" :value="selectedChat.chat_id">
                             <input type="hidden" name="chat_title" :value="selectedChat.title">
+                            <input type="hidden" name="chat_link" :value="selectedChat.chat_link || ''">
                             <input type="hidden" name="is_forum" :value="selectedChat.is_forum ? 1 : 0">
                             <input type="hidden" name="topic_title" :value="selectedTopicTitle">
 
@@ -180,18 +181,90 @@
         </div>
 
         {{-- Kolom Kanan: Daftar Grup Tersimpan --}}
-        <div class="lg:col-span-2 space-y-4">
-            <form method="GET" action="{{ route('groups.index', $account) }}" class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-wrap gap-2">
-                <input type="text" name="q" value="{{ $search }}" placeholder="Cari grup tersimpan, topik, atau catatan..."
-                       class="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
-                <select name="tag" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
-                    <option value="">Semua Tag</option>
-                    @foreach ($tags as $tag)
-                        <option value="{{ $tag->id }}" @selected((string) $selectedTagId === (string) $tag->id)>#{{ $tag->name }}</option>
-                    @endforeach
-                </select>
-                <button type="submit" class="px-4 py-1.5 rounded-lg bg-slate-900 text-white text-sm">Filter</button>
-            </form>
+        <div class="lg:col-span-2 space-y-4"
+             x-data="{
+                allLinks: @js($copyableLinks),
+                copiedAll: false,
+                copiedGroupId: null,
+                async copyText(text) {
+                    if (!text) return false;
+                    try {
+                        if (navigator.clipboard && window.isSecureContext) {
+                            await navigator.clipboard.writeText(text);
+                            return true;
+                        }
+                    } catch (e) {}
+                    const ta = document.createElement('textarea');
+                    ta.value = text;
+                    ta.setAttribute('readonly', '');
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    let ok = false;
+                    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+                    document.body.removeChild(ta);
+                    return ok;
+                },
+                async copyAllLinks() {
+                    if (this.allLinks.length === 0) return;
+                    const ok = await this.copyText(this.allLinks.join('\n'));
+                    if (ok) {
+                        this.copiedAll = true;
+                        setTimeout(() => { this.copiedAll = false; }, 2500);
+                    }
+                },
+                async copyOne(groupId, link) {
+                    const ok = await this.copyText(link);
+                    if (ok) {
+                        this.copiedGroupId = groupId;
+                        setTimeout(() => {
+                            if (this.copiedGroupId === groupId) this.copiedGroupId = null;
+                        }, 2000);
+                    }
+                }
+             }">
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+                <form method="GET" action="{{ route('groups.index', $account) }}" class="flex flex-wrap gap-2">
+                    <input type="text" name="q" value="{{ $search }}" placeholder="Cari grup tersimpan, topik, atau catatan..."
+                           class="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+                    <select name="tag" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+                        <option value="">Semua Tag</option>
+                        @foreach ($tags as $tag)
+                            <option value="{{ $tag->id }}" @selected((string) $selectedTagId === (string) $tag->id)>#{{ $tag->name }}</option>
+                        @endforeach
+                    </select>
+                    <button type="submit" class="px-4 py-1.5 rounded-lg bg-slate-900 text-white text-sm">Filter</button>
+                </form>
+
+                <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div class="text-slate-600">
+                        Link tersedia: <strong>{{ count($copyableLinks) }}</strong>
+                        @if ($missingLinkCount > 0)
+                            <span class="text-amber-700">&middot; {{ $missingLinkCount }} grup belum punya link</span>
+                        @endif
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        @if ($missingLinkCount > 0 && $account->auth_status === 'ready')
+                            <form method="POST" action="{{ route('groups.sync-links', $account) }}">
+                                @csrf
+                                <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-medium">
+                                    Sinkronkan Link Telegram
+                                </button>
+                            </form>
+                        @endif
+
+                        <button type="button"
+                                @click="copyAllLinks()"
+                                :disabled="allLinks.length === 0"
+                                class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-medium">
+                            <span x-show="!copiedAll">Salin Semua Link ({{ count($copyableLinks) }})</span>
+                            <span x-show="copiedAll" x-cloak>{{ count($copyableLinks) }} Link Tersalin &#10003;</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
 
             @forelse ($groups as $group)
                 <div class="bg-white border {{ $group->is_active ? 'border-slate-200' : 'border-slate-200 opacity-65' }} rounded-2xl p-5 shadow-sm">
@@ -209,6 +282,21 @@
                                     &middot; Topik ID: {{ $group->topic_id }}
                                 @endif
                             </p>
+                            @if ($group->chat_link)
+                                <div class="mt-1.5 flex flex-wrap items-center gap-2">
+                                    <span class="font-mono text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-0.5 break-all">
+                                        {{ $group->chat_link }}
+                                    </span>
+                                    <button type="button"
+                                            @click="copyOne({{ $group->id }}, @js($group->chat_link))"
+                                            class="px-2.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium">
+                                        <span x-show="copiedGroupId !== {{ $group->id }}">Salin Link</span>
+                                        <span x-show="copiedGroupId === {{ $group->id }}" x-cloak class="text-emerald-700">Tersalin &#10003;</span>
+                                    </button>
+                                </div>
+                            @else
+                                <p class="text-[11px] text-slate-400 mt-1">Link grup belum tersedia (klik <em>Sinkronkan Link Telegram</em> atau isi manual di bawah).</p>
+                            @endif
                         </div>
 
                         <div class="flex items-center gap-2">
@@ -236,6 +324,13 @@
                         @csrf
                         @method('PATCH')
                         <input type="hidden" name="tags_submitted" value="1">
+
+                        <div>
+                            <label class="block text-xs text-slate-500 mb-1">Link Grup Telegram (Opsional)</label>
+                            <input type="text" name="chat_link" value="{{ $group->chat_link }}"
+                                   placeholder="https://t.me/namagrup atau https://t.me/+HashUndangan"
+                                   class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono">
+                        </div>
 
                         <div>
                             <label class="block text-xs text-slate-500 mb-1">Catatan Aturan Posting</label>

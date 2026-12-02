@@ -38,6 +38,9 @@ class FakeTdBackend:
         self.drop_next_query_type: str | None = None
         self.invite_links: dict[str, dict[str, Any]] = {}
         self.public_chats: dict[str, dict[str, Any]] = {}
+        self.supergroup_usernames: dict[int, str] = {}
+        self.supergroup_invite_links: dict[int, str] = {}
+        self.extra_chats: dict[int, dict[str, Any]] = {}
 
     def create_client_id(self) -> int:
         cid = self._next_client_id
@@ -209,6 +212,9 @@ class FakeTdBackend:
 
         if qtype == "getChat":
             cid = int(query["chat_id"])
+            if cid in self.extra_chats:
+                self._reply(client_id, extra, self.extra_chats[cid])
+                return
             for info in self.invite_links.values():
                 if int(info.get("chat_id", 0)) == cid and cid not in (-1001987654321, -1002222222222):
                     self._reply(
@@ -309,17 +315,37 @@ class FakeTdBackend:
                         },
                     )
                     return
+            sg_payload: dict[str, Any] = {
+                "@type": "supergroup",
+                "id": sg_id,
+                "is_forum": sg_id == 1987654321,
+                "is_channel": sg_id == 2222222222,
+                "status": {"@type": "chatMemberStatusMember"},
+            }
+            if sg_id in self.supergroup_usernames:
+                uname = self.supergroup_usernames[sg_id]
+                sg_payload["usernames"] = {
+                    "editable_username": uname,
+                    "active_usernames": [uname],
+                }
+            self._reply(client_id, extra, sg_payload)
+            return
+
+        if qtype == "getSupergroupFullInfo":
+            sg_id = int(query["supergroup_id"])
+            inv_url = self.supergroup_invite_links.get(sg_id)
             self._reply(
                 client_id,
                 extra,
                 {
-                    "@type": "supergroup",
-                    "id": sg_id,
-                    "is_forum": sg_id == 1987654321,
-                    "is_channel": sg_id == 2222222222,
-                    "status": {"@type": "chatMemberStatusMember"},
+                    "@type": "supergroupFullInfo",
+                    "invite_link": {"@type": "chatInviteLink", "invite_link": inv_url} if inv_url else None,
                 },
             )
+            return
+
+        if qtype == "getBasicGroupFullInfo":
+            self._reply(client_id, extra, {"@type": "basicGroupFullInfo", "invite_link": None})
             return
 
         if qtype == "getForumTopics":

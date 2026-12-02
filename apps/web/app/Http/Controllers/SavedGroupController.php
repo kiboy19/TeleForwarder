@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\TdlibServiceException;
 use App\Models\DispatchTarget;
+use App\Models\GroupJoinItem;
 use App\Models\SavedGroup;
 use App\Models\Tag;
 use App\Models\TelegramAccount;
@@ -56,10 +57,23 @@ class SavedGroupController extends Controller
                 ->where('tags.id', (int) $tagId));
         }
 
+        $groups = $groupsQuery->get();
+        $copyableLinks = $groups
+            ->pluck('chat_link')
+            ->filter(static fn ($link): bool => is_string($link) && trim($link) !== '')
+            ->unique()
+            ->values()
+            ->all();
+        $missingLinkCount = $groups
+            ->filter(static fn (SavedGroup $g): bool => ! is_string($g->chat_link) || trim($g->chat_link) === '')
+            ->count();
+
         return view('groups.index', [
             'account' => $account,
             'accounts' => TelegramAccount::active()->orderBy('created_at')->get(),
-            'groups' => $groupsQuery->get(),
+            'groups' => $groups,
+            'copyableLinks' => $copyableLinks,
+            'missingLinkCount' => $missingLinkCount,
             'tags' => $account->tags()->orderBy('name')->get(),
             'search' => $search,
             'selectedTagId' => $tagId,
@@ -142,6 +156,7 @@ class SavedGroupController extends Controller
             'topic_id' => ['nullable', 'integer'],
             'chat_title' => ['required', 'string', 'max:255'],
             'topic_title' => ['nullable', 'string', 'max:255'],
+            'chat_link' => ['nullable', 'string', 'max:255'],
             'is_forum' => ['sometimes', 'boolean'],
             'posting_rules_note' => ['nullable', 'string', 'max:1000'],
             'tag_ids' => ['sometimes', 'array'],
@@ -150,10 +165,18 @@ class SavedGroupController extends Controller
 
         $rawTopicId = isset($data['topic_id']) && $data['topic_id'] !== '' ? (int) $data['topic_id'] : 0;
         $topicId = $rawTopicId > 0 ? $rawTopicId : null;
+        $chatId = (int) $data['chat_id'];
+
+        $chatLink = isset($data['chat_link']) && trim((string) $data['chat_link']) !== ''
+            ? trim((string) $data['chat_link'])
+            : null;
+        if ($chatLink === null) {
+            $chatLink = $this->findSavedJoinLink($chatId);
+        }
 
         $exists = SavedGroup::query()
             ->where('telegram_account_id', $account->id)
-            ->where('chat_id', (int) $data['chat_id'])
+            ->where('chat_id', $chatId)
             ->whereRaw('COALESCE(topic_id, 0) = ?', [$topicId ?? 0])
             ->exists();
 
@@ -166,12 +189,13 @@ class SavedGroupController extends Controller
         try {
             $group = SavedGroup::create([
                 'telegram_account_id' => $account->id,
-                'chat_id' => (int) $data['chat_id'],
+                'chat_id' => $chatId,
                 'topic_id' => $topicId,
                 'chat_title' => trim($data['chat_title']),
                 'topic_title' => $topicId !== null && isset($data['topic_title']) && trim((string) $data['topic_title']) !== ''
                     ? trim((string) $data['topic_title'])
                     : null,
+                'chat_link' => $chatLink,
                 'is_forum' => (bool) ($data['is_forum'] ?? false),
                 'is_active' => true,
                 'posting_rules_note' => isset($data['posting_rules_note']) ? trim((string) $data['posting_rules_note']) : null,
@@ -192,19 +216,89 @@ class SavedGroupController extends Controller
     {
         $data = $request->validate([
             'posting_rules_note' => ['nullable', 'string', 'max:1000'],
+            'chat_link' => ['nullable', 'string', 'max:255'],
             'tag_ids' => ['sometimes', 'array'],
             'tag_ids.*' => ['integer'],
         ]);
 
-        $savedGroup->update([
+        $updates = [
             'posting_rules_note' => isset($data['posting_rules_note']) ? trim((string) $data['posting_rules_note']) : null,
-        ]);
+        ];
+        if ($request->has('chat_link')) {
+            $trimmedLink = trim((string) ($data['chat_link'] ?? ''));
+            $updates['chat_link'] = $trimmedLink !== '' ? $trimmedLink : null;
+        }
+
+        $savedGroup->update($updates);
 
         if ($request->has('tag_ids') || $request->has('tags_submitted')) {
             $this->syncOwnedTags($account, $savedGroup, (array) ($data['tag_ids'] ?? []));
         }
 
         return redirect()->route('groups.index', $account)->with('status', "Pengaturan grup {$savedGroup->chat_title} diperbarui.");
+    }
+
+    public function syncLinks(TelegramAccount $account): RedirectResponse
+    {
+        $missingGroups = $account->savedGroups()
+            ->where(function ($q): void {
+                $q->whereNull('chat_link')->orWhere('chat_link', '');
+            })
+            ->get();
+
+        if ($missingGroups->isEmpty()) {
+            return redirect()->route('groups.index', $account)
+                ->with('status', 'Semua grup tersimpan sudah memiliki link.');
+        }
+
+        $updated = 0;
+        $stillMissingChatIds = [];
+
+        // 1. Check prior successful GroupJoinItem records first (works even for private groups!)
+        foreach ($missingGroups as $group) {
+            $fromJoin = $this->findSavedJoinLink((int) $group->chat_id);
+            if ($fromJoin !== null) {
+                $group->update(['chat_link' => $fromJoin]);
+                $updated++;
+            } else {
+                $stillMissingChatIds[] = (int) $group->chat_id;
+            }
+        }
+
+        $stillMissingChatIds = array_values(array_unique($stillMissingChatIds));
+
+        // 2. Ask TDLib for remaining groups (public username or invite link if permitted)
+        if ($stillMissingChatIds !== [] && $account->auth_status === 'ready') {
+            try {
+                $resolved = $this->tdlib->resolveChatLinks($account->id, $stillMissingChatIds);
+                foreach ($missingGroups as $group) {
+                    if ($group->chat_link) {
+                        continue;
+                    }
+                    $link = $resolved[(int) $group->chat_id] ?? null;
+                    if (is_string($link) && trim($link) !== '') {
+                        $group->update(['chat_link' => trim($link)]);
+                        $updated++;
+                    }
+                }
+            } catch (TdlibServiceException $e) {
+                return redirect()->route('groups.index', $account)
+                    ->withErrors(['sync_links' => $e->getMessage()]);
+            }
+        }
+
+        $remaining = $account->savedGroups()
+            ->where(function ($q): void {
+                $q->whereNull('chat_link')->orWhere('chat_link', '');
+            })
+            ->count();
+
+        $msg = "Sinkronisasi link selesai: {$updated} grup berhasil diperbarui.";
+        if ($remaining > 0) {
+            $msg .= " {$remaining} grup privat tidak memiliki link publik/akses undangan (bisa diisi manual di kartu grup).";
+        }
+
+        return redirect()->route('groups.index', $account)->with('status', $msg);
     }
 
     public function toggle(TelegramAccount $account, SavedGroup $savedGroup): RedirectResponse
@@ -235,6 +329,17 @@ class SavedGroupController extends Controller
         }
 
         return redirect()->route('groups.index', $account)->with('status', $msg);
+    }
+
+    private function findSavedJoinLink(int $chatId): ?string
+    {
+        $link = GroupJoinItem::query()
+            ->where('resolved_chat_id', $chatId)
+            ->whereIn('status', ['joined', 'already_member'])
+            ->orderByDesc('id')
+            ->value('normalized_link');
+
+        return is_string($link) && trim($link) !== '' ? trim($link) : null;
     }
 
     /**

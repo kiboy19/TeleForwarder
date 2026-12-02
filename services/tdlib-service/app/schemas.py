@@ -42,10 +42,19 @@ class ChatSummary(BaseModel):
     chat_type: str
     is_forum: bool
     can_send_photos: bool
+    chat_link: str | None = None
 
 
 class ChatsResponse(BaseModel):
     chats: list[ChatSummary]
+
+
+class ResolveChatLinksRequest(BaseModel):
+    chat_ids: list[int] = Field(min_length=1, max_length=200)
+
+
+class ResolveChatLinksResponse(BaseModel):
+    links: dict[str, str | None]
 
 
 class ForumTopicSummary(BaseModel):

@@ -15,6 +15,7 @@ class SavedGroup extends Model
         'topic_id',
         'chat_title',
         'topic_title',
+        'chat_link',
         'is_forum',
         'is_active',
         'posting_rules_note',

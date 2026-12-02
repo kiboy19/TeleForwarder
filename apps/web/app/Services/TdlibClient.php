@@ -248,4 +248,25 @@ class TdlibClient
             ]))
         );
     }
+
+    /**
+     * @param  array<int, int>  $chatIds
+     * @return array<int, string|null>
+     */
+    public function resolveChatLinks(string $accountId, array $chatIds): array
+    {
+        $timeout = max(50, (int) config('rajahemat.tdlib_timeout_seconds', 20));
+        $res = $this->parseJson(
+            $this->send(fn () => $this->http()->timeout($timeout)->post("/accounts/{$accountId}/chats/resolve-links", [
+                'chat_ids' => array_values(array_map('intval', $chatIds)),
+            ]))
+        );
+
+        $out = [];
+        foreach ((array) ($res['links'] ?? []) as $cid => $link) {
+            $out[(int) $cid] = is_string($link) && trim($link) !== '' ? trim($link) : null;
+        }
+
+        return $out;
+    }
 }

@@ -91,6 +91,7 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/accounts/{account}/groups/telegram-chats/{chatId}/topics', [SavedGroupController::class, 'telegramTopics'])
             ->where('chatId', '-?[0-9]+')
             ->name('groups.telegram-topics');
+        Route::post('/accounts/{account}/groups/sync-links', [SavedGroupController::class, 'syncLinks'])->name('groups.sync-links');
         Route::post('/accounts/{account}/groups', [SavedGroupController::class, 'store'])->name('groups.store');
         Route::patch('/accounts/{account}/groups/{savedGroup}', [SavedGroupController::class, 'update'])->name('groups.update');
         Route::post('/accounts/{account}/groups/{savedGroup}/toggle', [SavedGroupController::class, 'toggle'])->name('groups.toggle');
