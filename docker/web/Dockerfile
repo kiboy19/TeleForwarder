@@ -16,7 +16,8 @@ RUN install-php-extensions \
     bcmath \
     pcntl \
     intl \
-    opcache
+    opcache \
+    zip
 
 # Prevent PHP stack traces from ever recording function arguments (OTP, 2FA password, encryption keys).
 RUN printf "zend.exception_ignore_args = On\nexpose_php = Off\n" > /usr/local/etc/php/conf.d/99-rajahemat-security.ini
