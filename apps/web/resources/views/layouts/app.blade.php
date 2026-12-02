@@ -33,6 +33,10 @@
                    class="block px-3 py-2 rounded-lg {{ request()->routeIs('groups.*') ? 'bg-emerald-600 text-white font-medium' : 'text-slate-300 hover:bg-slate-800' }}">
                     Grup Tersimpan
                 </a>
+                <a href="{{ route('group-joins.index') }}"
+                   class="block px-3 py-2 rounded-lg {{ request()->routeIs('group-joins.*') ? 'bg-emerald-600 text-white font-medium' : 'text-slate-300 hover:bg-slate-800' }}">
+                    Join Grup
+                </a>
                 <a href="{{ route('dispatches.create') }}"
                    class="block px-3 py-2 rounded-lg {{ request()->routeIs('dispatches.create') ? 'bg-emerald-600 text-white font-medium' : 'text-slate-300 hover:bg-slate-800' }}">
                     Buat Pengiriman

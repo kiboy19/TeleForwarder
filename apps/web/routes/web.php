@@ -4,6 +4,7 @@ use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\DispatchController;
 use App\Http\Controllers\DispatchHistoryController;
+use App\Http\Controllers\GroupJoinController;
 use App\Http\Controllers\Internal\TdlibWebhookController;
 use App\Http\Controllers\PreviewController;
 use App\Http\Controllers\SavedGroupController;
@@ -40,6 +41,15 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/accounts/{account}/cancel-queue', [AccountController::class, 'cancelQueue'])->name('accounts.cancel-queue');
 
     Route::get('/groups', [SavedGroupController::class, 'landing'])->name('groups.landing');
+
+    Route::get('/group-joins', [GroupJoinController::class, 'index'])->name('group-joins.index');
+    Route::post('/group-joins', [GroupJoinController::class, 'store'])->name('group-joins.store');
+    Route::get('/group-joins/{batch}', [GroupJoinController::class, 'show'])
+        ->whereNumber('batch')
+        ->name('group-joins.show');
+    Route::post('/group-joins/{batch}/cancel-pending', [GroupJoinController::class, 'cancelPending'])
+        ->whereNumber('batch')
+        ->name('group-joins.cancel-pending');
 
     Route::get('/previews/{account}/{fileId}', [PreviewController::class, 'draft'])
         ->whereNumber('fileId')
