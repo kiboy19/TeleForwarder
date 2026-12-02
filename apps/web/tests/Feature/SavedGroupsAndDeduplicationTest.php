@@ -8,6 +8,7 @@ use App\Models\TelegramAccount;
 use App\Models\User;
 use App\Services\TargetDeduplicator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class SavedGroupsAndDeduplicationTest extends TestCase
@@ -113,5 +114,78 @@ class SavedGroupsAndDeduplicationTest extends TestCase
 
         $this->assertCount(2, $resolved);
         $this->assertEqualsCanonicalizing([$g1->id, $g2->id], $resolved->pluck('id')->all());
+    }
+
+    public function test_telegram_chats_hides_saved_non_forum_groups_and_telegram_topics_hides_saved_topics(): void
+    {
+        config([
+            'rajahemat.tdlib_base_url' => 'http://tdlib-service:8000',
+            'rajahemat.tdlib_internal_token' => 'tok',
+        ]);
+
+        $owner = User::factory()->create();
+        $accA = TelegramAccount::create(['label' => 'A', 'auth_status' => 'ready', 'session_key_encrypted' => 'kA']);
+        $accB = TelegramAccount::create(['label' => 'B', 'auth_status' => 'ready', 'session_key_encrypted' => 'kB']);
+
+        // Saved on Account A: one non-forum group and one topic of a forum group
+        SavedGroup::create([
+            'telegram_account_id' => $accA->id,
+            'chat_id' => -1001111111111,
+            'topic_id' => null,
+            'chat_title' => 'LPM Sudah Ada',
+            'is_forum' => false,
+            'is_active' => true,
+        ]);
+        SavedGroup::create([
+            'telegram_account_id' => $accA->id,
+            'chat_id' => -1001987654321,
+            'topic_id' => 4294967296,
+            'chat_title' => 'LPM Forum',
+            'topic_title' => 'Lapak Promo',
+            'is_forum' => true,
+            'is_active' => true,
+        ]);
+        // Saved ONLY on Account B (must still appear for Account A!)
+        SavedGroup::create([
+            'telegram_account_id' => $accB->id,
+            'chat_id' => -1002222222222,
+            'topic_id' => null,
+            'chat_title' => 'LPM Belum Di A',
+            'is_forum' => false,
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            '*/chats?*' => Http::response([
+                'chats' => [
+                    ['chat_id' => -1001111111111, 'title' => 'LPM Sudah Ada', 'is_forum' => false],
+                    ['chat_id' => -1002222222222, 'title' => 'LPM Belum Di A', 'is_forum' => false],
+                    ['chat_id' => -1001987654321, 'title' => 'LPM Forum', 'is_forum' => true],
+                ],
+            ], 200),
+            '*/topics?*' => Http::response([
+                'topics' => [
+                    ['topic_id' => 4294967296, 'title' => 'Lapak Promo', 'is_closed' => false],
+                    ['topic_id' => 8589934592, 'title' => 'Jual Beli Baru', 'is_closed' => false],
+                ],
+            ], 200),
+        ]);
+
+        $chatsRes = $this->actingAs($owner)
+            ->getJson("/accounts/{$accA->id}/groups/telegram-chats")
+            ->assertOk();
+
+        $returnedChatIds = collect($chatsRes->json('chats'))->pluck('chat_id')->all();
+        $this->assertNotContains(-1001111111111, $returnedChatIds);
+        $this->assertContains(-1002222222222, $returnedChatIds);
+        $this->assertContains(-1001987654321, $returnedChatIds);
+
+        $topicsRes = $this->actingAs($owner)
+            ->getJson("/accounts/{$accA->id}/groups/telegram-chats/-1001987654321/topics")
+            ->assertOk();
+
+        $returnedTopicIds = collect($topicsRes->json('topics'))->pluck('topic_id')->all();
+        $this->assertNotContains(4294967296, $returnedTopicIds);
+        $this->assertContains(8589934592, $returnedTopicIds);
     }
 }

@@ -28,6 +28,7 @@
             <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm"
                  x-data="{
                     loading: false,
+                    loaded: false,
                     error: '',
                     query: '',
                     chats: [],
@@ -46,6 +47,7 @@
                             const data = await res.json();
                             if (!res.ok) throw new Error(data.error || 'Gagal memuat grup Telegram');
                             this.chats = data.chats || [];
+                            this.loaded = true;
                         } catch (e) {
                             this.error = e.message;
                         } finally {
@@ -102,6 +104,9 @@
                             </button>
                         </template>
                     </div>
+                    <p x-show="loaded && !loading && !error && chats.length === 0" class="mb-3 text-xs text-slate-500">
+                        Semua grup yang cocok sudah ditambahkan atau tidak ditemukan.
+                    </p>
 
                     <template x-if="selectedChat">
                         <form method="POST" action="{{ route('groups.store', $account) }}" class="space-y-3 border-t border-slate-100 pt-3">

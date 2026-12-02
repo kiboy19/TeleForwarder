@@ -78,7 +78,25 @@ class SavedGroupController extends Controller
                 min(max((int) $request->query('limit', 100), 1), 200)
             );
 
-            return response()->json(['chats' => $chats]);
+            $savedNonForumChatIds = $account->savedGroups()
+                ->whereNull('topic_id')
+                ->pluck('chat_id')
+                ->map(static fn ($id): int => (int) $id)
+                ->all();
+            $savedLookup = array_flip($savedNonForumChatIds);
+
+            $filtered = array_values(array_filter(
+                $chats,
+                static function (array $chat) use ($savedLookup): bool {
+                    if ((bool) ($chat['is_forum'] ?? false)) {
+                        return true;
+                    }
+
+                    return ! isset($savedLookup[(int) ($chat['chat_id'] ?? 0)]);
+                }
+            ));
+
+            return response()->json(['chats' => $filtered]);
         } catch (TdlibServiceException $e) {
             return response()->json(['error' => $e->getMessage()], 502);
         }
@@ -97,7 +115,20 @@ class SavedGroupController extends Controller
                 trim((string) $request->query('query', ''))
             );
 
-            return response()->json(['topics' => $topics]);
+            $savedTopicIds = $account->savedGroups()
+                ->where('chat_id', $chatId)
+                ->whereNotNull('topic_id')
+                ->pluck('topic_id')
+                ->map(static fn ($id): int => (int) $id)
+                ->all();
+            $savedTopicLookup = array_flip($savedTopicIds);
+
+            $filtered = array_values(array_filter(
+                $topics,
+                static fn (array $topic): bool => ! isset($savedTopicLookup[(int) ($topic['topic_id'] ?? 0)])
+            ));
+
+            return response()->json(['topics' => $filtered]);
         } catch (TdlibServiceException $e) {
             return response()->json(['error' => $e->getMessage()], 502);
         }
