@@ -128,3 +128,18 @@ class ScheduledMessagesResponse(BaseModel):
 class ReconcileResponse(BaseModel):
     evidence: Literal["still_scheduled", "confirmed_sent", "inconclusive"]
     sent_message_id: int | None = None
+
+
+class JoinByLinkRequest(BaseModel):
+    link: str = Field(min_length=3, max_length=255)
+    link_kind: Literal["invite_link", "public_username"]
+
+
+class JoinByLinkResponse(BaseModel):
+    outcome: Literal["joined", "already_member", "join_request_sent", "failed"]
+    chat_id: int | None = None
+    chat_title: str | None = None
+    is_forum: bool = False
+    error_code: str | None = None
+    retry_after_seconds: int | None = None
+    error_detail: str | None = None

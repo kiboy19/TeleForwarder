@@ -36,6 +36,8 @@ class FakeTdBackend:
         self.fail_next_set_params: tuple[int, str] | None = None
         self.history_page_size: int | None = None
         self.drop_next_query_type: str | None = None
+        self.invite_links: dict[str, dict[str, Any]] = {}
+        self.public_chats: dict[str, dict[str, Any]] = {}
 
     def create_client_id(self) -> int:
         cid = self._next_client_id
@@ -254,7 +256,36 @@ class FakeTdBackend:
             return
 
         if qtype == "getSupergroup":
-            sg_id = query["supergroup_id"]
+            sg_id = int(query["supergroup_id"])
+            for info in self.public_chats.values():
+                if int(info.get("supergroup_id", -1)) == sg_id:
+                    self._reply(
+                        client_id,
+                        extra,
+                        {
+                            "@type": "supergroup",
+                            "id": sg_id,
+                            "is_forum": bool(info.get("is_forum", False)),
+                            "is_channel": False,
+                            "status": {"@type": info.get("member_status", "chatMemberStatusLeft")},
+                        },
+                    )
+                    return
+            for info in self.invite_links.values():
+                joined_cid = int(info.get("joined_chat_id", 0))
+                if joined_cid != 0 and abs(joined_cid) == sg_id:
+                    self._reply(
+                        client_id,
+                        extra,
+                        {
+                            "@type": "supergroup",
+                            "id": sg_id,
+                            "is_forum": bool(info.get("is_forum", False)),
+                            "is_channel": False,
+                            "status": {"@type": "chatMemberStatusMember"},
+                        },
+                    )
+                    return
             self._reply(
                 client_id,
                 extra,
@@ -300,6 +331,28 @@ class FakeTdBackend:
             return
 
         if qtype == "searchPublicChat":
+            uname = str(query.get("username", "")).lstrip("@").lower()
+            if uname in self.public_chats:
+                info = self.public_chats[uname]
+                if info.get("search_error"):
+                    code, msg = info["search_error"]
+                    self._reply(client_id, extra, {"@type": "error", "code": code, "message": msg})
+                    return
+                self._reply(
+                    client_id,
+                    extra,
+                    {
+                        "@type": "chat",
+                        "id": int(info["chat_id"]),
+                        "title": str(info["title"]),
+                        "type": {
+                            "@type": "chatTypeSupergroup",
+                            "supergroup_id": int(info["supergroup_id"]),
+                            "is_channel": False,
+                        },
+                    },
+                )
+                return
             self._reply(
                 client_id,
                 extra,
@@ -310,6 +363,62 @@ class FakeTdBackend:
                     "type": {"@type": "chatTypePrivate", "user_id": 777000123456},
                 },
             )
+            return
+
+        if qtype == "checkChatInviteLink":
+            link = str(query.get("invite_link", ""))
+            info = self.invite_links.get(link)
+            if not info:
+                self._reply(client_id, extra, {"@type": "error", "code": 400, "message": "INVITE_HASH_INVALID"})
+                return
+            if info.get("check_error"):
+                code, msg = info["check_error"]
+                self._reply(client_id, extra, {"@type": "error", "code": code, "message": msg})
+                return
+            self._reply(
+                client_id,
+                extra,
+                {
+                    "@type": "chatInviteLinkInfo",
+                    "chat_id": int(info.get("chat_id", 0)),
+                    "title": str(info.get("title", "Invite Group")),
+                    "is_forum": bool(info.get("is_forum", False)),
+                },
+            )
+            return
+
+        if qtype == "joinChatByInviteLink":
+            link = str(query.get("invite_link", ""))
+            info = self.invite_links.get(link) or {}
+            if info.get("join_error"):
+                code, msg = info["join_error"]
+                self._reply(client_id, extra, {"@type": "error", "code": code, "message": msg})
+                return
+            joined_cid = int(info.get("joined_chat_id", -1009990001))
+            self._reply(
+                client_id,
+                extra,
+                {
+                    "@type": "chat",
+                    "id": joined_cid,
+                    "title": str(info.get("title", "Joined Group")),
+                    "type": {
+                        "@type": "chatTypeSupergroup",
+                        "supergroup_id": abs(joined_cid),
+                        "is_channel": False,
+                    },
+                },
+            )
+            return
+
+        if qtype == "joinChat":
+            cid = int(query.get("chat_id", 0))
+            for info in self.public_chats.values():
+                if int(info.get("chat_id", 0)) == cid and info.get("join_error"):
+                    code, msg = info["join_error"]
+                    self._reply(client_id, extra, {"@type": "error", "code": code, "message": msg})
+                    return
+            self._reply(client_id, extra, {"@type": "ok"})
             return
 
         if qtype == "getChatHistory":

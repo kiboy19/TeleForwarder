@@ -31,6 +31,8 @@ from app.schemas import (
     ForwardResponse,
     ForumTopicsResponse,
     ForumTopicSummary,
+    JoinByLinkRequest,
+    JoinByLinkResponse,
     MessagesResponse,
     PasswordRequest,
     PhoneRequest,
@@ -727,5 +729,188 @@ def create_app(
             return ReconcileResponse(evidence="inconclusive", sent_message_id=None)
         except Exception as exc:
             raise _handle_manager_error(exc) from exc
+
+    @app.post(
+        "/accounts/{account_id}/chats/join-link",
+        response_model=JoinByLinkResponse,
+        dependencies=[Depends(require_internal_token)],
+    )
+    async def join_chat_by_link(
+        account_id: UUID, body: JoinByLinkRequest
+    ) -> JoinByLinkResponse:
+        session = manager.get_session(account_id)
+        if session is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Account is not connected",
+            )
+        if session.auth_status != "ready":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Account is not ready (status: {session.auth_status})",
+            )
+
+        async def _detect_forum(chat_obj: dict[str, Any]) -> bool:
+            ctype_obj = chat_obj.get("type") or {}
+            if ctype_obj.get("@type") == "chatTypeSupergroup" and ctype_obj.get("supergroup_id"):
+                try:
+                    sg = await manager.send_request(
+                        account_id,
+                        {"@type": "getSupergroup", "supergroup_id": int(ctype_obj["supergroup_id"])},
+                    )
+                    return bool(sg.get("is_forum", False))
+                except Exception:
+                    return False
+            return False
+
+        if body.link_kind == "invite_link":
+            info_title: str | None = None
+            try:
+                info = await manager.send_request(
+                    account_id,
+                    {"@type": "checkChatInviteLink", "invite_link": body.link.strip()},
+                )
+            except TdLibRequestError as exc:
+                return JoinByLinkResponse(
+                    outcome="failed",
+                    error_code=exc.mapped.error_code,
+                    retry_after_seconds=exc.mapped.retry_after_seconds,
+                    error_detail=exc.mapped.error_detail,
+                )
+            except Exception as exc:
+                raise _handle_manager_error(exc) from exc
+
+            info_title = str(info.get("title") or "") or None
+            existing_chat_id = int(info.get("chat_id") or 0)
+            if existing_chat_id != 0:
+                return JoinByLinkResponse(
+                    outcome="already_member",
+                    chat_id=existing_chat_id,
+                    chat_title=info_title,
+                    is_forum=bool(info.get("is_forum", False)),
+                )
+
+            try:
+                joined_chat = await manager.send_request(
+                    account_id,
+                    {"@type": "joinChatByInviteLink", "invite_link": body.link.strip()},
+                )
+            except TdLibRequestError as exc:
+                if exc.mapped.error_code == "INVITE_REQUEST_SENT":
+                    return JoinByLinkResponse(
+                        outcome="join_request_sent",
+                        chat_title=info_title,
+                    )
+                if exc.mapped.error_code == "USER_ALREADY_PARTICIPANT":
+                    return JoinByLinkResponse(
+                        outcome="already_member",
+                        chat_title=info_title,
+                    )
+                return JoinByLinkResponse(
+                    outcome="failed",
+                    chat_title=info_title,
+                    error_code=exc.mapped.error_code,
+                    retry_after_seconds=exc.mapped.retry_after_seconds,
+                    error_detail=exc.mapped.error_detail,
+                )
+            except Exception as exc:
+                raise _handle_manager_error(exc) from exc
+
+            return JoinByLinkResponse(
+                outcome="joined",
+                chat_id=int(joined_chat["id"]) if joined_chat.get("id") is not None else None,
+                chat_title=str(joined_chat.get("title") or "") or info_title,
+                is_forum=await _detect_forum(joined_chat),
+            )
+
+        # public_username flow
+        username = body.link.strip().rstrip("/").split("/")[-1].lstrip("@")
+        try:
+            chat = await manager.send_request(
+                account_id,
+                {"@type": "searchPublicChat", "username": username},
+            )
+        except TdLibRequestError as exc:
+            return JoinByLinkResponse(
+                outcome="failed",
+                error_code=exc.mapped.error_code,
+                retry_after_seconds=exc.mapped.retry_after_seconds,
+                error_detail=exc.mapped.error_detail,
+            )
+        except Exception as exc:
+            raise _handle_manager_error(exc) from exc
+
+        chat_id = int(chat["id"])
+        chat_title = str(chat.get("title") or "") or None
+        ctype_obj = chat.get("type") or {}
+        ctype = ctype_obj.get("@type", "")
+
+        if ctype in ("chatTypePrivate", "chatTypeSecret"):
+            return JoinByLinkResponse(
+                outcome="failed",
+                chat_id=chat_id,
+                chat_title=chat_title,
+                error_code="NOT_A_GROUP",
+                error_detail="Username mengarah ke akun pribadi/bot, bukan grup Telegram.",
+            )
+
+        is_forum = False
+        if ctype == "chatTypeSupergroup" and ctype_obj.get("supergroup_id"):
+            try:
+                sg = await manager.send_request(
+                    account_id,
+                    {"@type": "getSupergroup", "supergroup_id": int(ctype_obj["supergroup_id"])},
+                )
+                is_forum = bool(sg.get("is_forum", False))
+                member_status = (sg.get("status") or {}).get("@type", "")
+                if member_status in (
+                    "chatMemberStatusMember",
+                    "chatMemberStatusAdministrator",
+                    "chatMemberStatusCreator",
+                ):
+                    return JoinByLinkResponse(
+                        outcome="already_member",
+                        chat_id=chat_id,
+                        chat_title=chat_title,
+                        is_forum=is_forum,
+                    )
+            except TdLibRequestError:
+                pass
+
+        try:
+            await manager.send_request(account_id, {"@type": "joinChat", "chat_id": chat_id})
+        except TdLibRequestError as exc:
+            if exc.mapped.error_code == "INVITE_REQUEST_SENT":
+                return JoinByLinkResponse(
+                    outcome="join_request_sent",
+                    chat_id=chat_id,
+                    chat_title=chat_title,
+                    is_forum=is_forum,
+                )
+            if exc.mapped.error_code == "USER_ALREADY_PARTICIPANT":
+                return JoinByLinkResponse(
+                    outcome="already_member",
+                    chat_id=chat_id,
+                    chat_title=chat_title,
+                    is_forum=is_forum,
+                )
+            return JoinByLinkResponse(
+                outcome="failed",
+                chat_id=chat_id,
+                chat_title=chat_title,
+                is_forum=is_forum,
+                error_code=exc.mapped.error_code,
+                retry_after_seconds=exc.mapped.retry_after_seconds,
+                error_detail=exc.mapped.error_detail,
+            )
+        except Exception as exc:
+            raise _handle_manager_error(exc) from exc
+
+        return JoinByLinkResponse(
+            outcome="joined",
+            chat_id=chat_id,
+            chat_title=chat_title,
+            is_forum=is_forum,
+        )
 
     return app
