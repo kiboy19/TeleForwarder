@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\TdlibServiceException;
+use App\Models\DispatchTarget;
 use App\Models\SavedGroup;
 use App\Models\Tag;
 use App\Models\TelegramAccount;
@@ -213,6 +214,27 @@ class SavedGroupController extends Controller
         $label = $savedGroup->is_active ? 'diaktifkan' : 'dinonaktifkan';
 
         return redirect()->route('groups.index', $account)->with('status', "Grup {$savedGroup->chat_title} {$label}.");
+    }
+
+    public function destroy(TelegramAccount $account, SavedGroup $savedGroup): RedirectResponse
+    {
+        $title = $savedGroup->topic_title
+            ? "{$savedGroup->chat_title} / {$savedGroup->topic_title}"
+            : $savedGroup->chat_title;
+
+        $activeScheduleCount = DispatchTarget::query()
+            ->where('saved_group_id', $savedGroup->id)
+            ->whereIn('status', ['pending', 'scheduled'])
+            ->count();
+
+        $savedGroup->delete();
+
+        $msg = "Grup {$title} berhasil dihapus dari Grup Tersimpan.";
+        if ($activeScheduleCount > 0) {
+            $msg .= " Catatan: masih ada {$activeScheduleCount} jadwal/antrean aktif untuk grup ini yang tetap dapat dibatalkan di menu Jadwal.";
+        }
+
+        return redirect()->route('groups.index', $account)->with('status', $msg);
     }
 
     /**

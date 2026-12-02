@@ -94,6 +94,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/accounts/{account}/groups', [SavedGroupController::class, 'store'])->name('groups.store');
         Route::patch('/accounts/{account}/groups/{savedGroup}', [SavedGroupController::class, 'update'])->name('groups.update');
         Route::post('/accounts/{account}/groups/{savedGroup}/toggle', [SavedGroupController::class, 'toggle'])->name('groups.toggle');
+        Route::delete('/accounts/{account}/groups/{savedGroup}', [SavedGroupController::class, 'destroy'])->name('groups.destroy');
 
         Route::post('/accounts/{account}/tags', [TagController::class, 'store'])->name('tags.store');
         Route::delete('/accounts/{account}/tags/{tag}', [TagController::class, 'destroy'])->name('tags.destroy');

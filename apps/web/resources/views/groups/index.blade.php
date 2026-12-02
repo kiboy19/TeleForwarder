@@ -211,13 +211,25 @@
                             </p>
                         </div>
 
-                        <form method="POST" action="{{ route('groups.toggle', [$account, $group]) }}">
-                            @csrf
-                            <button type="submit"
-                                    class="px-3 py-1 rounded-full text-xs font-medium {{ $group->is_active ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200' : 'bg-slate-200 text-slate-700 hover:bg-slate-300' }}">
-                                {{ $group->is_active ? 'Aktif' : 'Nonaktif' }}
-                            </button>
-                        </form>
+                        <div class="flex items-center gap-2">
+                            <form method="POST" action="{{ route('groups.toggle', [$account, $group]) }}">
+                                @csrf
+                                <button type="submit"
+                                        class="px-3 py-1 rounded-full text-xs font-medium {{ $group->is_active ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200' : 'bg-slate-200 text-slate-700 hover:bg-slate-300' }}">
+                                    {{ $group->is_active ? 'Aktif' : 'Nonaktif' }}
+                                </button>
+                            </form>
+
+                            <form method="POST" action="{{ route('groups.destroy', [$account, $group]) }}"
+                                  onsubmit="return confirm('Hapus grup ini dari daftar Grup Tersimpan? Riwayat pengiriman dan jadwal aktif tetap aman.')">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit"
+                                        class="px-3 py-1 rounded-full text-xs font-medium bg-rose-50 text-rose-700 hover:bg-rose-100">
+                                    Hapus
+                                </button>
+                            </form>
+                        </div>
                     </div>
 
                     <form method="POST" action="{{ route('groups.update', [$account, $group]) }}" class="mt-3 pt-3 border-t border-slate-100 space-y-3">

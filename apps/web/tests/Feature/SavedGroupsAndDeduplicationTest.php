@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\Dispatch;
+use App\Models\DispatchTarget;
 use App\Models\SavedGroup;
 use App\Models\Tag;
 use App\Models\TelegramAccount;
@@ -9,6 +11,7 @@ use App\Models\User;
 use App\Services\TargetDeduplicator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class SavedGroupsAndDeduplicationTest extends TestCase
@@ -187,5 +190,68 @@ class SavedGroupsAndDeduplicationTest extends TestCase
         $returnedTopicIds = collect($topicsRes->json('topics'))->pluck('topic_id')->all();
         $this->assertNotContains(4294967296, $returnedTopicIds);
         $this->assertContains(8589934592, $returnedTopicIds);
+    }
+
+    public function test_owner_can_delete_saved_group_preserving_history_and_enforcing_account_isolation(): void
+    {
+        $owner = User::factory()->create();
+        $accA = TelegramAccount::create(['label' => 'A', 'auth_status' => 'ready', 'session_key_encrypted' => 'kA']);
+        $accB = TelegramAccount::create(['label' => 'B', 'auth_status' => 'ready', 'session_key_encrypted' => 'kB']);
+
+        $groupA = SavedGroup::create([
+            'telegram_account_id' => $accA->id,
+            'chat_id' => -1001888999000,
+            'topic_id' => null,
+            'chat_title' => 'LPM Lama Mau Dihapus',
+            'is_forum' => false,
+            'is_active' => true,
+        ]);
+        $tagA = Tag::create(['telegram_account_id' => $accA->id, 'name' => 'LPM Lama']);
+        $groupA->tags()->attach($tagA->id);
+
+        $dispatch = Dispatch::create([
+            'idempotency_key' => (string) Str::uuid(),
+            'telegram_account_id' => $accA->id,
+            'source_chat_id' => 777000123,
+            'source_message_id' => 10,
+            'source_message_date' => now()->utc(),
+            'source_caption_excerpt' => 'Promo History Safe',
+            'mode' => 'scheduled',
+            'scheduled_for_utc' => now()->utc()->addHours(2),
+            'confirmed_at' => now()->utc(),
+        ]);
+        $target = DispatchTarget::create([
+            'dispatch_id' => $dispatch->id,
+            'saved_group_id' => $groupA->id,
+            'chat_id' => $groupA->chat_id,
+            'target_name_snapshot' => $groupA->chat_title,
+            'status' => 'scheduled',
+            'scheduled_message_id' => 55501,
+        ]);
+
+        // Cross-account IDOR delete attempt via Account B URL -> 404
+        $this->actingAs($owner)
+            ->delete("/accounts/{$accB->id}/groups/{$groupA->id}")
+            ->assertNotFound();
+        $this->assertDatabaseHas('saved_groups', ['id' => $groupA->id]);
+
+        // Legitimate delete via Account A -> removed from saved_groups, history target stays intact with saved_group_id = null
+        $this->actingAs($owner)
+            ->delete("/accounts/{$accA->id}/groups/{$groupA->id}")
+            ->assertRedirect("/accounts/{$accA->id}/groups");
+
+        $this->assertDatabaseMissing('saved_groups', ['id' => $groupA->id]);
+        $this->assertDatabaseMissing('saved_group_tag', ['saved_group_id' => $groupA->id]);
+        $target->refresh();
+        $this->assertNull($target->saved_group_id);
+        $this->assertSame('LPM Lama Mau Dihapus', $target->target_name_snapshot);
+        $this->assertSame('scheduled', $target->status);
+
+        // Active schedule still renders cleanly on /schedules with "Grup Dihapus" badge
+        $this->actingAs($owner)
+            ->get('/schedules')
+            ->assertOk()
+            ->assertSee('LPM Lama Mau Dihapus')
+            ->assertSee('Grup Dihapus');
     }
 }

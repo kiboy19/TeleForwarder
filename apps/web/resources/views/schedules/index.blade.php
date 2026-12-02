@@ -50,7 +50,11 @@
                                         <span class="text-indigo-700">/ {{ $target->topic_name_snapshot }}</span>
                                     @endif
                                 </span>
-                                @if ($target->savedGroup && ! $target->savedGroup->is_active)
+                                @if (! $target->savedGroup)
+                                    <span class="ml-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-medium">
+                                        Grup Dihapus
+                                    </span>
+                                @elseif (! $target->savedGroup->is_active)
                                     <span class="ml-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-medium">
                                         Grup Nonaktif
                                     </span>
