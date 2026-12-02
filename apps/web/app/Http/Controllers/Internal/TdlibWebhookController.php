@@ -97,7 +97,10 @@ class TdlibWebhookController extends Controller
             if ($isInterruption) {
                 $hasPending = $account->dispatchTargets()
                     ->where('dispatch_targets.status', 'pending')
-                    ->exists();
+                    ->exists()
+                    || $account->groupJoinItems()
+                        ->where('status', 'pending')
+                        ->exists();
                 if ($hasPending) {
                     $updates['is_queue_paused'] = true;
                     $updates['pause_reason'] = $newStatus === 'revoked'

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\TdlibServiceException;
+use App\Jobs\ProcessAccountJoinQueueJob;
 use App\Jobs\ProcessAccountQueueJob;
 use App\Models\DispatchEvent;
 use App\Models\TelegramAccount;
@@ -69,7 +70,8 @@ class AccountService
 
         return DB::transaction(function () use ($account): TelegramAccount {
             $locked = TelegramAccount::query()->whereKey($account->id)->lockForUpdate()->firstOrFail();
-            $hasPending = $locked->dispatchTargets()->where('dispatch_targets.status', 'pending')->exists();
+            $hasPending = $locked->dispatchTargets()->where('dispatch_targets.status', 'pending')->exists()
+                || $locked->groupJoinItems()->where('status', 'pending')->exists();
 
             $locked->auth_status = 'disconnected';
             if ($hasPending) {
@@ -88,7 +90,8 @@ class AccountService
 
         return DB::transaction(function () use ($account): TelegramAccount {
             $locked = TelegramAccount::query()->whereKey($account->id)->lockForUpdate()->firstOrFail();
-            $hasPending = $locked->dispatchTargets()->where('dispatch_targets.status', 'pending')->exists();
+            $hasPending = $locked->dispatchTargets()->where('dispatch_targets.status', 'pending')->exists()
+                || $locked->groupJoinItems()->where('status', 'pending')->exists();
 
             $locked->auth_status = 'disconnected';
             $locked->telegram_user_id = null;
@@ -150,11 +153,13 @@ class AccountService
             'pause_reason' => null,
         ]);
 
-        if (
-            $account->archived_at === null
-            && $account->dispatchTargets()->where('dispatch_targets.status', 'pending')->exists()
-        ) {
-            ProcessAccountQueueJob::dispatch($account->id);
+        if ($account->archived_at === null) {
+            if ($account->dispatchTargets()->where('dispatch_targets.status', 'pending')->exists()) {
+                ProcessAccountQueueJob::dispatch($account->id);
+            }
+            if ($account->groupJoinItems()->where('status', 'pending')->exists()) {
+                ProcessAccountJoinQueueJob::dispatch($account->id);
+            }
         }
 
         return $account->refresh();
@@ -185,12 +190,24 @@ class AccountService
                 ]);
             }
 
+            $pendingJoins = $locked->groupJoinItems()
+                ->where('status', 'pending')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($pendingJoins as $joinItem) {
+                $joinItem->update([
+                    'status' => 'cancelled',
+                    'completed_at' => $now,
+                ]);
+            }
+
             $locked->update([
                 'is_queue_paused' => false,
                 'pause_reason' => null,
             ]);
 
-            return $pendingTargets->count();
+            return $pendingTargets->count() + $pendingJoins->count();
         });
     }
 

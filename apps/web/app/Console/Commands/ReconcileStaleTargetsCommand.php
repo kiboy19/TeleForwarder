@@ -2,10 +2,13 @@
 
 namespace App\Console\Commands;
 
+use App\Jobs\ProcessAccountJoinQueueJob;
 use App\Jobs\ProcessAccountQueueJob;
 use App\Models\DispatchTarget;
+use App\Models\GroupJoinItem;
 use App\Models\TelegramAccount;
 use App\Services\DispatchReconciler;
+use App\Services\TelegramErrorPolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 
@@ -13,9 +16,9 @@ class ReconcileStaleTargetsCommand extends Command
 {
     protected $signature = 'rajahemat:reconcile-targets';
 
-    protected $description = 'Rekonsiliasi target processing macet (>2 menit) dan target terjadwal yang sudah melewati jam kirim';
+    protected $description = 'Rekonsiliasi target processing macet (>2 menit), target terjadwal terlewat, dan antrean join macet';
 
-    public function handle(DispatchReconciler $reconciler): int
+    public function handle(DispatchReconciler $reconciler, TelegramErrorPolicy $policy): int
     {
         $now = CarbonImmutable::now('UTC');
 
@@ -69,7 +72,41 @@ class ReconcileStaleTargetsCommand extends Command
             }
         }
 
-        $this->info("Rekonsiliasi selesai: {$targets->count()} target diperiksa.");
+        $stuckJoins = GroupJoinItem::query()
+            ->select('group_join_items.*')
+            ->join('telegram_accounts', 'telegram_accounts.id', '=', 'group_join_items.telegram_account_id')
+            ->where('telegram_accounts.auth_status', 'ready')
+            ->whereNull('telegram_accounts.archived_at')
+            ->where('group_join_items.status', 'processing')
+            ->whereNotNull('group_join_items.locked_at')
+            ->where('group_join_items.locked_at', '<', $now->subMinutes(2))
+            ->limit(50)
+            ->get();
+
+        $recoveredJoinAccountIds = $stuckJoins->pluck('telegram_account_id')->unique()->values();
+        foreach ($stuckJoins as $joinItem) {
+            $joinItem->update([
+                'status' => 'failed',
+                'locked_at' => null,
+                'error_code' => 'JOIN_INTERRUPTED',
+                'error_message' => $policy->humanMessage('JOIN_INTERRUPTED'),
+                'completed_at' => $now,
+            ]);
+        }
+
+        foreach ($recoveredJoinAccountIds as $accountId) {
+            $account = TelegramAccount::query()->find($accountId);
+            if (! $account || $account->archived_at !== null || $account->auth_status !== 'ready' || $account->is_queue_paused) {
+                continue;
+            }
+            $hasProcessing = $account->groupJoinItems()->where('status', 'processing')->exists();
+            $hasPending = $account->groupJoinItems()->where('status', 'pending')->exists();
+            if (! $hasProcessing && $hasPending) {
+                ProcessAccountJoinQueueJob::dispatch($account->id);
+            }
+        }
+
+        $this->info("Rekonsiliasi selesai: {$targets->count()} target pengiriman & {$stuckJoins->count()} item join diperiksa.");
 
         return self::SUCCESS;
     }
