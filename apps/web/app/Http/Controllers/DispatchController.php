@@ -101,13 +101,22 @@ class DispatchController extends Controller
             'tag_ids' => ['sometimes', 'array'],
             'tag_ids.*' => ['integer'],
             'mode' => ['required', 'in:immediate,scheduled'],
-            'scheduled_for_wib' => ['required_if:mode,scheduled', 'nullable', 'string'],
+            'scheduled_for_wib' => ['nullable', 'string'],
+            'scheduled_for_wibs' => ['nullable', 'array', 'max:'.DispatchCreator::MAX_BULK_SCHEDULES],
+            'scheduled_for_wibs.*' => ['nullable', 'string'],
         ]);
 
         $account = TelegramAccount::query()->findOrFail($data['telegram_account_id']);
-        $dispatch = $this->creator->create($account, $data);
+        $dispatches = $this->creator->createBatch($account, $data);
 
-        return redirect()->route('dispatches.show', $dispatch)
-            ->with('status', 'Pengiriman dikonfirmasi dan masuk antrean pemrosesan.');
+        if ($dispatches->count() === 1) {
+            return redirect()->route('dispatches.show', $dispatches->first())
+                ->with('status', 'Pengiriman dikonfirmasi dan masuk antrean pemrosesan.');
+        }
+
+        $totalTargets = $dispatches->sum(fn ($d) => $d->targets()->count());
+
+        return redirect()->route('schedules.index')
+            ->with('status', "Berhasil menjadwalkan {$dispatches->count()} waktu pengiriman sekaligus ({$totalTargets} target total) ke antrean pemrosesan.");
     }
 }

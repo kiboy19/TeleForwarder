@@ -11,11 +11,15 @@ use App\Models\TelegramAccount;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Ramsey\Uuid\Uuid;
 
 class DispatchCreator
 {
+    public const MAX_BULK_SCHEDULES = 50;
+
     public function __construct(
         private readonly TdlibClient $tdlib,
         private readonly TargetDeduplicator $deduplicator,
@@ -28,11 +32,22 @@ class DispatchCreator
      */
     public function create(TelegramAccount $account, array $data): Dispatch
     {
+        return $this->createBatch($account, $data)->firstOrFail();
+    }
+
+    /**
+     * Create one dispatch (immediate or single schedule) or multiple chronological dispatches (bulk scheduled).
+     *
+     * @param  array<string, mixed>  $data
+     * @return Collection<int, Dispatch>
+     */
+    public function createBatch(TelegramAccount $account, array $data): Collection
+    {
         $idempotencyKey = (string) $data['idempotency_key'];
 
-        $existing = Dispatch::query()->where('idempotency_key', $idempotencyKey)->first();
-        if ($existing) {
-            return $existing;
+        $existingBatch = $this->findExistingBatch($idempotencyKey);
+        if ($existingBatch->isNotEmpty()) {
+            return $existingBatch;
         }
 
         if ($account->archived_at !== null || $account->auth_status !== 'ready') {
@@ -66,9 +81,10 @@ class DispatchCreator
         }
 
         $mode = (string) $data['mode'];
-        $scheduledForUtc = null;
+        /** @var array<int, CarbonImmutable|null> $scheduleSlotsUtc */
+        $scheduleSlotsUtc = [null];
         if ($mode === 'scheduled') {
-            $scheduledForUtc = $this->scheduleValidator->parseWibToUtc((string) ($data['scheduled_for_wib'] ?? ''));
+            $scheduleSlotsUtc = $this->resolveScheduledSlotsUtc($data);
         }
 
         $sourceMessageId = (int) $data['source_message_id'];
@@ -92,16 +108,24 @@ class DispatchCreator
             ]);
         }
 
-        $previewPath = null;
-        $previewExpiresAt = null;
-        if (! empty($data['photo_file_id'])) {
-            try {
-                $promoted = $this->previews->promoteForDispatch($account, (int) $data['photo_file_id'], $idempotencyKey);
-                $previewPath = $promoted['path'];
-                $previewExpiresAt = $promoted['expires_at'];
-            } catch (\Throwable) {
-                // Non-fatal: dispatch still proceeds without cached history thumbnail.
+        $slotKeys = [];
+        $slotPreviews = [];
+        foreach ($scheduleSlotsUtc as $idx => $_utc) {
+            $slotKey = $this->deriveSlotKey($idempotencyKey, $idx);
+            $slotKeys[$idx] = $slotKey;
+
+            $previewPath = null;
+            $previewExpiresAt = null;
+            if (! empty($data['photo_file_id'])) {
+                try {
+                    $promoted = $this->previews->promoteForDispatch($account, (int) $data['photo_file_id'], $slotKey);
+                    $previewPath = $promoted['path'];
+                    $previewExpiresAt = $promoted['expires_at'];
+                } catch (\Throwable) {
+                    // Non-fatal: dispatch still proceeds without cached history thumbnail.
+                }
             }
+            $slotPreviews[$idx] = ['path' => $previewPath, 'expires_at' => $previewExpiresAt];
         }
 
         $sourceDate = ! empty($data['source_message_date_utc'])
@@ -111,61 +135,66 @@ class DispatchCreator
         $captionExcerpt = mb_substr(trim((string) ($data['source_caption'] ?? '')), 0, 500);
 
         try {
-            $dispatch = DB::transaction(function () use (
-                $idempotencyKey,
+            $dispatches = DB::transaction(function () use (
+                $slotKeys,
+                $slotPreviews,
                 $account,
                 $sourceMessageId,
                 $sourceDate,
                 $captionExcerpt,
-                $previewPath,
-                $previewExpiresAt,
                 $mode,
-                $scheduledForUtc,
+                $scheduleSlotsUtc,
                 $targets,
                 $data
-            ): Dispatch {
+            ): Collection {
                 $now = now()->utc();
-                $dispatch = Dispatch::create([
-                    'idempotency_key' => $idempotencyKey,
-                    'telegram_account_id' => $account->id,
-                    'parent_dispatch_id' => $data['parent_dispatch_id'] ?? null,
-                    'source_chat_id' => (int) $account->store_bot_chat_id,
-                    'source_message_id' => $sourceMessageId,
-                    'source_message_date' => $sourceDate,
-                    'source_caption_excerpt' => $captionExcerpt,
-                    'source_preview_path' => $previewPath,
-                    'source_preview_expires_at' => $previewExpiresAt,
-                    'mode' => $mode,
-                    'scheduled_for_utc' => $scheduledForUtc,
-                    'confirmed_at' => $now,
-                ]);
+                $created = collect();
 
-                foreach ($targets as $group) {
-                    $target = DispatchTarget::create([
-                        'dispatch_id' => $dispatch->id,
-                        'saved_group_id' => $group->id,
-                        'chat_id' => $group->chat_id,
-                        'topic_id' => $group->topic_id,
-                        'target_name_snapshot' => $group->chat_title,
-                        'topic_name_snapshot' => $group->topic_title,
-                        'status' => 'pending',
+                foreach ($scheduleSlotsUtc as $idx => $scheduledForUtc) {
+                    $dispatch = Dispatch::create([
+                        'idempotency_key' => $slotKeys[$idx],
+                        'telegram_account_id' => $account->id,
+                        'parent_dispatch_id' => $data['parent_dispatch_id'] ?? null,
+                        'source_chat_id' => (int) $account->store_bot_chat_id,
+                        'source_message_id' => $sourceMessageId,
+                        'source_message_date' => $sourceDate,
+                        'source_caption_excerpt' => $captionExcerpt,
+                        'source_preview_path' => $slotPreviews[$idx]['path'],
+                        'source_preview_expires_at' => $slotPreviews[$idx]['expires_at'],
+                        'mode' => $mode,
+                        'scheduled_for_utc' => $scheduledForUtc,
+                        'confirmed_at' => $now,
                     ]);
 
-                    DispatchEvent::create([
-                        'dispatch_target_id' => $target->id,
-                        'event_type' => 'created',
-                        'from_status' => null,
-                        'to_status' => 'pending',
-                        'payload_sanitized' => ['mode' => $mode],
-                        'created_at' => $now,
-                    ]);
+                    foreach ($targets as $group) {
+                        $target = DispatchTarget::create([
+                            'dispatch_id' => $dispatch->id,
+                            'saved_group_id' => $group->id,
+                            'chat_id' => $group->chat_id,
+                            'topic_id' => $group->topic_id,
+                            'target_name_snapshot' => $group->chat_title,
+                            'topic_name_snapshot' => $group->topic_title,
+                            'status' => 'pending',
+                        ]);
+
+                        DispatchEvent::create([
+                            'dispatch_target_id' => $target->id,
+                            'event_type' => 'created',
+                            'from_status' => null,
+                            'to_status' => 'pending',
+                            'payload_sanitized' => ['mode' => $mode],
+                            'created_at' => $now,
+                        ]);
+                    }
+
+                    $created->push($dispatch);
                 }
 
-                return $dispatch;
+                return $created;
             });
         } catch (UniqueConstraintViolationException|QueryException) {
-            $concurrent = Dispatch::query()->where('idempotency_key', $idempotencyKey)->first();
-            if ($concurrent) {
+            $concurrent = $this->findExistingBatch($idempotencyKey);
+            if ($concurrent->isNotEmpty()) {
                 return $concurrent;
             }
             throw ValidationException::withMessages([
@@ -175,6 +204,102 @@ class DispatchCreator
 
         ProcessAccountQueueJob::dispatch($account->id);
 
-        return $dispatch;
+        return $dispatches;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<int, CarbonImmutable>
+     */
+    private function resolveScheduledSlotsUtc(array $data): array
+    {
+        $usesBulkField = array_key_exists('scheduled_for_wibs', $data);
+        $errorField = $usesBulkField ? 'scheduled_for_wibs' : 'scheduled_for_wib';
+
+        $rawList = [];
+        if ($usesBulkField && is_array($data['scheduled_for_wibs'])) {
+            foreach ($data['scheduled_for_wibs'] as $item) {
+                $trimmed = trim((string) $item);
+                if ($trimmed !== '') {
+                    $rawList[] = $trimmed;
+                }
+            }
+        } elseif (! empty($data['scheduled_for_wib'])) {
+            $trimmed = trim((string) $data['scheduled_for_wib']);
+            if ($trimmed !== '') {
+                $rawList[] = $trimmed;
+            }
+        }
+
+        if ($rawList === []) {
+            throw ValidationException::withMessages([
+                $errorField => 'Tambahkan minimal satu waktu jadwal (WIB).',
+            ]);
+        }
+
+        if (count($rawList) > self::MAX_BULK_SCHEDULES) {
+            throw ValidationException::withMessages([
+                $errorField => 'Maksimal '.self::MAX_BULK_SCHEDULES.' jadwal dalam satu kali pengiriman massal.',
+            ]);
+        }
+
+        $tz = (string) config('rajahemat.display_timezone', 'Asia/Jakarta');
+        $parsedSlots = [];
+        $seenTimestamps = [];
+
+        foreach ($rawList as $idx => $raw) {
+            try {
+                $utc = $this->scheduleValidator->parseWibToUtc($raw);
+            } catch (ValidationException $e) {
+                $firstMsg = collect($e->errors())->flatten()->first() ?: 'Waktu jadwal tidak valid.';
+                $message = count($rawList) > 1 ? 'Jadwal #'.($idx + 1).': '.$firstMsg : $firstMsg;
+                throw ValidationException::withMessages([$errorField => $message]);
+            }
+
+            $ts = $utc->getTimestamp();
+            if (isset($seenTimestamps[$ts])) {
+                $label = $utc->setTimezone($tz)->format('d M Y H:i');
+                throw ValidationException::withMessages([
+                    $errorField => "Terdapat waktu jadwal yang sama/duplikat ({$label} WIB). Ubah atau hapus salah satunya.",
+                ]);
+            }
+
+            $seenTimestamps[$ts] = true;
+            $parsedSlots[] = $utc;
+        }
+
+        // Always sort ascending so ProcessAccountQueueJob registers the earliest schedule with Telegram first.
+        usort($parsedSlots, fn (CarbonImmutable $a, CarbonImmutable $b) => $a->getTimestamp() <=> $b->getTimestamp());
+
+        return $parsedSlots;
+    }
+
+    private function deriveSlotKey(string $baseKey, int $index): string
+    {
+        if ($index === 0) {
+            return $baseKey;
+        }
+
+        return Uuid::uuid5($baseKey, (string) $index)->toString();
+    }
+
+    /**
+     * @return Collection<int, Dispatch>
+     */
+    private function findExistingBatch(string $baseKey): Collection
+    {
+        if (! Dispatch::query()->where('idempotency_key', $baseKey)->exists()) {
+            return collect();
+        }
+
+        $candidateKeys = [];
+        for ($i = 0; $i < self::MAX_BULK_SCHEDULES; $i++) {
+            $candidateKeys[] = $this->deriveSlotKey($baseKey, $i);
+        }
+
+        return Dispatch::query()
+            ->whereIn('idempotency_key', $candidateKeys)
+            ->orderBy('id')
+            ->get();
     }
 }

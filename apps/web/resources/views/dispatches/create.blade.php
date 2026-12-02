@@ -20,6 +20,18 @@
             ])->all(),
             'tags' => $a->tags->map(fn ($t) => ['id' => $t->id, 'name' => $t->name])->all(),
         ])->values()->all();
+
+        $initialScheduledTimes = collect((array) old('scheduled_for_wibs', []))
+            ->map(fn ($v) => trim((string) $v))
+            ->filter(fn ($v) => $v !== '')
+            ->values()
+            ->all();
+        if ($initialScheduledTimes === []) {
+            $singleOldSchedule = trim((string) old('scheduled_for_wib', ''));
+            $initialScheduledTimes = [$singleOldSchedule !== '' ? $singleOldSchedule : $defaultWibSchedule];
+        }
+        $initialSelectedGroupIds = array_values(array_map('intval', (array) old('saved_group_ids', [])));
+        $initialSourceMessageId = old('source_message_id') ? (int) old('source_message_id') : null;
     @endphp
 
     <div class="mb-6">
@@ -39,14 +51,21 @@
             messagesError: '',
             messages: [],
             selectedMessage: null,
-            selectedGroupIds: [],
+            pendingSourceMessageId: @js($initialSourceMessageId),
+            selectedGroupIds: @js($initialSelectedGroupIds),
             selectedTagIds: [],
             excludedGroupIds: [],
             mode: @js(old('mode', 'immediate')),
-            scheduledForWib: @js(old('scheduled_for_wib', $defaultWibSchedule)),
+            defaultWibSchedule: @js($defaultWibSchedule),
+            scheduledTimes: @js($initialScheduledTimes),
+            maxBulkSchedules: {{ \App\Services\DispatchCreator::MAX_BULK_SCHEDULES }},
             showConfirm: false,
             get activeAccount() {
                 return this.accounts.find(a => a.id === this.selectedAccountId) || null;
+            },
+            get allGroupsSelected() {
+                const groups = this.activeAccount?.groups || [];
+                return groups.length > 0 && groups.every(g => this.selectedGroupIds.includes(g.id) && !this.excludedGroupIds.includes(g.id));
             },
             get deduplicatedTargets() {
                 if (!this.activeAccount) return [];
@@ -63,9 +82,25 @@
                 }
                 return out;
             },
+            get validScheduledTimes() {
+                return this.scheduledTimes
+                    .map(t => (t || '').trim())
+                    .filter(t => t !== '');
+            },
+            get sortedScheduledTimes() {
+                return [...this.validScheduledTimes].sort();
+            },
+            get hasEmptySchedules() {
+                return this.scheduledTimes.some(t => !(t || '').trim());
+            },
+            get hasDuplicateSchedules() {
+                const valid = this.validScheduledTimes;
+                return new Set(valid).size !== valid.length;
+            },
             onAccountChange() {
                 this.messages = [];
                 this.selectedMessage = null;
+                this.pendingSourceMessageId = null;
                 this.selectedGroupIds = [];
                 this.selectedTagIds = [];
                 this.excludedGroupIds = [];
@@ -82,6 +117,11 @@
                     const data = await res.json();
                     if (!res.ok) throw new Error(data.error || 'Gagal memuat pesan bot toko');
                     this.messages = data.messages || [];
+                    if (this.pendingSourceMessageId !== null) {
+                        const found = this.messages.find(m => Number(m.message_id) === Number(this.pendingSourceMessageId));
+                        if (found) this.selectedMessage = found;
+                        this.pendingSourceMessageId = null;
+                    }
                 } catch (e) {
                     this.messagesError = e.message;
                 } finally {
@@ -93,8 +133,59 @@
                 if (idx >= 0) list.splice(idx, 1);
                 else list.push(id);
             },
+            toggleGroup(id) {
+                if (this.excludedGroupIds.includes(id)) {
+                    this.excludedGroupIds = this.excludedGroupIds.filter(x => x !== id);
+                    if (!this.selectedGroupIds.includes(id)) this.selectedGroupIds.push(id);
+                    return;
+                }
+                this.toggleItem(this.selectedGroupIds, id);
+            },
+            toggleSelectAllGroups() {
+                const groups = this.activeAccount?.groups || [];
+                if (this.allGroupsSelected) {
+                    this.selectedGroupIds = [];
+                    this.selectedTagIds = [];
+                    this.excludedGroupIds = [];
+                } else {
+                    this.selectedGroupIds = groups.map(g => g.id);
+                    this.excludedGroupIds = [];
+                }
+            },
+            clearAllTargets() {
+                this.selectedGroupIds = [];
+                this.selectedTagIds = [];
+                this.excludedGroupIds = [];
+            },
             excludeTarget(id) {
+                this.selectedGroupIds = this.selectedGroupIds.filter(x => x !== id);
                 if (!this.excludedGroupIds.includes(id)) this.excludedGroupIds.push(id);
+            },
+            shiftWibInput(value, offsetHours) {
+                const base = (value || this.defaultWibSchedule || '').trim();
+                const match = base.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+                if (!match) return this.defaultWibSchedule;
+                const [, y, m, d, hh, mm] = match.map(Number);
+                const dt = new Date(Date.UTC(y, m - 1, d, hh, mm) + offsetHours * 3600 * 1000);
+                const pad = (n) => String(n).padStart(2, '0');
+                return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}T${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}`;
+            },
+            addSchedule(offsetHours = 1) {
+                if (this.scheduledTimes.length >= this.maxBulkSchedules) return;
+                const nonEmpty = this.validScheduledTimes;
+                const base = nonEmpty.length > 0 ? nonEmpty[nonEmpty.length - 1] : this.defaultWibSchedule;
+                let candidate = this.shiftWibInput(base, offsetHours);
+                while (this.scheduledTimes.includes(candidate)) {
+                    candidate = this.shiftWibInput(candidate, offsetHours);
+                }
+                this.scheduledTimes.push(candidate);
+            },
+            removeSchedule(idx) {
+                if (this.scheduledTimes.length <= 1) return;
+                this.scheduledTimes.splice(idx, 1);
+            },
+            formatWibLabel(slot) {
+                return (slot || '').replace('T', ' ') + ' WIB';
             }
         }" x-init="loadMessages()" class="space-y-6">
             {{-- Langkah 1: Pilih Akun --}}
@@ -175,17 +266,30 @@
                             </template>
                         </div>
 
-                        <div class="text-xs font-medium text-slate-700 mt-4 mb-2">Atau Pilih Grup Individual</div>
+                        <div class="flex items-center justify-between gap-2 mt-4 mb-2">
+                            <div class="text-xs font-medium text-slate-700">Atau Pilih Grup Individual</div>
+                            <label x-show="(activeAccount?.groups || []).length > 0"
+                                   class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer select-none">
+                                <input type="checkbox"
+                                       :checked="allGroupsSelected"
+                                       @change="toggleSelectAllGroups()"
+                                       class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500">
+                                <span>Pilih Semua (<span x-text="(activeAccount?.groups || []).length"></span>)</span>
+                            </label>
+                        </div>
                         <div class="max-h-52 overflow-y-auto space-y-1 border border-slate-100 rounded-xl p-2">
                             <template x-for="g in (activeAccount?.groups || [])" :key="g.id">
                                 <label class="flex items-start gap-2 text-xs p-1.5 rounded hover:bg-slate-50 cursor-pointer">
-                                    <input type="checkbox" :checked="selectedGroupIds.includes(g.id)" @change="toggleItem(selectedGroupIds, g.id); excludedGroupIds = excludedGroupIds.filter(x => x !== g.id)">
+                                    <input type="checkbox" :checked="selectedGroupIds.includes(g.id) && !excludedGroupIds.includes(g.id)" @change="toggleGroup(g.id)">
                                     <div>
                                         <div class="font-medium text-slate-800" x-text="g.chat_title + (g.topic_title ? ' / ' + g.topic_title : '')"></div>
                                         <div x-show="g.posting_rules_note" class="text-[11px] text-amber-700" x-text="g.posting_rules_note"></div>
                                     </div>
                                 </label>
                             </template>
+                            <div x-show="(activeAccount?.groups || []).length === 0" class="p-4 text-center text-xs text-slate-400">
+                                Belum ada grup aktif tersimpan untuk akun ini.
+                            </div>
                         </div>
                     </div>
 
@@ -193,7 +297,15 @@
                         <div class="border border-slate-200 rounded-xl p-3 bg-slate-50">
                             <div class="flex items-center justify-between mb-2">
                                 <span class="text-xs font-semibold text-slate-700">Daftar Tujuan Akhir (Terdeduplikasi)</span>
-                                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold" x-text="deduplicatedTargets.length + ' grup'"></span>
+                                <div class="flex items-center gap-2">
+                                    <button type="button"
+                                            x-show="deduplicatedTargets.length > 0"
+                                            @click="clearAllTargets()"
+                                            class="text-[11px] font-medium text-slate-500 hover:text-rose-600">
+                                        Bersihkan
+                                    </button>
+                                    <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold" x-text="deduplicatedTargets.length + ' grup'"></span>
+                                </div>
                             </div>
                             <div class="max-h-40 overflow-y-auto space-y-1">
                                 <template x-for="t in deduplicatedTargets" :key="t.id">
@@ -210,20 +322,61 @@
 
                         <div class="border border-slate-200 rounded-xl p-3 space-y-3">
                             <div class="text-xs font-semibold text-slate-700">Waktu Pengiriman</div>
-                            <div class="flex gap-4 text-xs">
+                            <div class="flex flex-wrap gap-4 text-xs">
                                 <label class="inline-flex items-center gap-1.5 cursor-pointer">
                                     <input type="radio" value="immediate" x-model="mode">
                                     <span>Kirim Sekarang</span>
                                 </label>
                                 <label class="inline-flex items-center gap-1.5 cursor-pointer">
                                     <input type="radio" value="scheduled" x-model="mode">
-                                    <span>Jadwalkan Sekali Kirim (WIB)</span>
+                                    <span>Jadwalkan (WIB)</span>
                                 </label>
                             </div>
-                            <div x-show="mode === 'scheduled'">
-                                <label class="block text-xs text-slate-600 mb-1">Tanggal &amp; Jam WIB (min. +2 menit, maks. 365 hari)</label>
-                                <input type="datetime-local" x-model="scheduledForWib"
-                                       class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+                            <div x-show="mode === 'scheduled'" class="space-y-2.5">
+                                <div class="flex items-center justify-between gap-2">
+                                    <label class="block text-xs text-slate-600">Tanggal &amp; Jam WIB (min. +2 menit, maks. 365 hari)</label>
+                                    <span class="text-[11px] font-medium text-slate-500 shrink-0" x-text="validScheduledTimes.length + ' / ' + maxBulkSchedules + ' jadwal'"></span>
+                                </div>
+
+                                <div class="max-h-52 overflow-y-auto space-y-2 pr-0.5">
+                                    <template x-for="(slot, idx) in scheduledTimes" :key="idx">
+                                        <div class="flex items-center gap-2">
+                                            <span class="w-7 text-[11px] font-mono text-slate-500 shrink-0" x-text="'#' + (idx + 1)"></span>
+                                            <input type="datetime-local"
+                                                   x-model="scheduledTimes[idx]"
+                                                   class="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm">
+                                            <button type="button"
+                                                    x-show="scheduledTimes.length > 1"
+                                                    @click="removeSchedule(idx)"
+                                                    title="Hapus jadwal ini"
+                                                    class="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 text-xs font-medium transition">
+                                                &times;
+                                            </button>
+                                        </div>
+                                    </template>
+                                </div>
+
+                                <div class="flex flex-wrap items-center gap-2 pt-1">
+                                    <button type="button"
+                                            @click="addSchedule(1)"
+                                            :disabled="scheduledTimes.length >= maxBulkSchedules"
+                                            class="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-200 text-emerald-800 text-xs font-semibold transition">
+                                        + Tambah Jadwal (+1 Jam)
+                                    </button>
+                                    <button type="button"
+                                            @click="addSchedule(24)"
+                                            :disabled="scheduledTimes.length >= maxBulkSchedules"
+                                            class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 text-slate-700 text-xs font-medium transition">
+                                        + Besok (Jam Sama)
+                                    </button>
+                                </div>
+
+                                <p x-show="hasEmptySchedules" class="text-[11px] text-rose-600">
+                                    Lengkapi atau hapus baris jadwal yang masih kosong.
+                                </p>
+                                <p x-show="!hasEmptySchedules && hasDuplicateSchedules" class="text-[11px] text-rose-600">
+                                    Ada waktu jadwal yang sama/duplikat. Ubah atau hapus salah satunya.
+                                </p>
                             </div>
                         </div>
                     </div>
@@ -240,7 +393,9 @@
                 <input type="hidden" name="source_caption" :value="selectedMessage?.caption || ''">
                 <input type="hidden" name="photo_file_id" :value="selectedMessage?.photo_file_id || ''">
                 <input type="hidden" name="mode" :value="mode">
-                <input type="hidden" name="scheduled_for_wib" :value="mode === 'scheduled' ? scheduledForWib : ''">
+                <template x-for="(slot, idx) in (mode === 'scheduled' ? validScheduledTimes : [])" :key="'sched-' + idx">
+                    <input type="hidden" name="scheduled_for_wibs[]" :value="slot">
+                </template>
                 <template x-for="t in deduplicatedTargets" :key="'h-' + t.id">
                     <input type="hidden" name="saved_group_ids[]" :value="t.id">
                 </template>
@@ -250,13 +405,25 @@
                     <div>Akun Pengirim: <strong x-text="activeAccount?.label"></strong></div>
                     <div>Pesan Promo: <strong x-text="selectedMessage ? ('#' + selectedMessage.message_id) : 'Belum dipilih'"></strong></div>
                     <div>Jumlah Tujuan Final: <strong x-text="deduplicatedTargets.length + ' grup'"></strong></div>
-                    <div>Waktu: <strong x-text="mode === 'scheduled' ? (scheduledForWib + ' WIB') : 'Kirim Sekarang'"></strong></div>
+                    <div x-show="mode === 'immediate'">Waktu: <strong>Kirim Sekarang</strong></div>
+                    <div x-show="mode === 'scheduled'">
+                        <div>
+                            Waktu:
+                            <strong x-text="validScheduledTimes.length === 1 ? formatWibLabel(sortedScheduledTimes[0]) : (validScheduledTimes.length + ' jadwal terjadwal (total ' + (deduplicatedTargets.length * validScheduledTimes.length) + ' pengiriman)')"></strong>
+                        </div>
+                        <div x-show="validScheduledTimes.length > 1" class="flex flex-wrap gap-1.5 mt-1.5">
+                            <template x-for="(slot, idx) in sortedScheduledTimes" :key="'sum-' + idx">
+                                <span class="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700 text-xs font-medium"
+                                      x-text="formatWibLabel(slot)"></span>
+                            </template>
+                        </div>
+                    </div>
                 </div>
 
                 <button type="submit"
-                        :disabled="!selectedMessage || !selectedMessage.can_be_forwarded || deduplicatedTargets.length === 0"
+                        :disabled="!selectedMessage || !selectedMessage.can_be_forwarded || deduplicatedTargets.length === 0 || (mode === 'scheduled' && (validScheduledTimes.length === 0 || hasDuplicateSchedules || hasEmptySchedules))"
                         class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-sm font-semibold transition">
-                    Konfirmasi &amp; Jalankan Pengiriman
+                    <span x-text="mode === 'scheduled' && validScheduledTimes.length > 1 ? ('Konfirmasi & Jadwalkan ' + validScheduledTimes.length + ' Pengiriman') : 'Konfirmasi & Jalankan Pengiriman'"></span>
                 </button>
             </form>
         </div>
