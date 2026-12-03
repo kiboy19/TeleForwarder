@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\CampaignController;
 use App\Http\Controllers\DispatchController;
 use App\Http\Controllers\DispatchHistoryController;
 use App\Http\Controllers\GroupJoinController;
@@ -62,6 +63,11 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/dispatches/accounts/{account}/messages', [DispatchController::class, 'storeBotMessages'])->name('dispatches.messages');
     Route::post('/dispatches/accounts/{account}/preview-targets', [DispatchController::class, 'previewTargets'])->name('dispatches.preview-targets');
     Route::post('/dispatches', [DispatchController::class, 'store'])->name('dispatches.store');
+
+    Route::get('/campaigns/create', [CampaignController::class, 'create'])->name('campaigns.create');
+    Route::post('/campaigns/match-messages', [CampaignController::class, 'matchMessages'])->name('campaigns.match-messages');
+    Route::post('/campaigns/preview', [CampaignController::class, 'preview'])->name('campaigns.preview');
+    Route::post('/campaigns', [CampaignController::class, 'store'])->name('campaigns.store');
 
     Route::get('/schedules', [ScheduleController::class, 'index'])->name('schedules.index');
     Route::post('/targets/{target}/cancel', [ScheduleController::class, 'cancelTarget'])
