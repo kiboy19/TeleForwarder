@@ -58,6 +58,7 @@
             mode: @js(old('mode', 'immediate')),
             defaultWibSchedule: @js($defaultWibSchedule),
             scheduledTimes: @js($initialScheduledTimes),
+            staggerTargets: @js(old('stagger_targets', '1') ? true : false),
             maxBulkSchedules: {{ \App\Services\DispatchCreator::MAX_BULK_SCHEDULES }},
             showConfirm: false,
             get activeAccount() {
@@ -96,6 +97,49 @@
             get hasDuplicateSchedules() {
                 const valid = this.validScheduledTimes;
                 return new Set(valid).size !== valid.length;
+            },
+            get safetyWarnings() {
+                if (this.mode !== 'scheduled') return [];
+                const slots = this.sortedScheduledTimes;
+                const targetCount = this.deduplicatedTargets.length;
+                if (slots.length === 0 || targetCount === 0) return [];
+
+                const warnings = [];
+                const perDayCounts = {};
+                const parsedMs = [];
+                let hasDawnSlot = false;
+
+                for (const s of slots) {
+                    const m = s.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
+                    if (!m) continue;
+                    const dayKey = m[1];
+                    const hour = Number(m[2]);
+                    const minute = Number(m[3]);
+                    perDayCounts[dayKey] = (perDayCounts[dayKey] || 0) + targetCount;
+                    if (hour < 7) hasDawnSlot = true;
+                    const [y, mo, d] = dayKey.split('-').map(Number);
+                    parsedMs.push(Date.UTC(y, mo - 1, d, hour, minute));
+                }
+
+                const maxPerDay = Math.max(0, ...Object.values(perDayCounts));
+                if (maxPerDay > 100) {
+                    warnings.push(`Beban harian mencapai ${maxPerDay} pengiriman/hari pada 1 akun (disarankan maks. 100/hari/akun atau bagi grup lewat menu Kampanye Multi-Akun).`);
+                }
+
+                parsedMs.sort((a, b) => a - b);
+                for (let i = 1; i < parsedMs.length; i++) {
+                    const diffMinutes = (parsedMs[i] - parsedMs[i - 1]) / 60000;
+                    if (diffMinutes < 120) {
+                        warnings.push('Terdapat jarak antar-jadwal kurang dari 2 jam pada akun ini (disarankan 3–4 jam sekali agar aman dari anti-spam).');
+                        break;
+                    }
+                }
+
+                if (hasDawnSlot) {
+                    warnings.push('Terdapat jadwal di jam subuh (00:00–06:59 WIB). Disarankan kirim pada jam aktif manusia (09:00–21:00 WIB).');
+                }
+
+                return warnings;
             },
             onAccountChange() {
                 this.messages = [];
@@ -377,6 +421,16 @@
                                 <p x-show="!hasEmptySchedules && hasDuplicateSchedules" class="text-[11px] text-rose-600">
                                     Ada waktu jadwal yang sama/duplikat. Ubah atau hapus salah satunya.
                                 </p>
+
+                                <label x-show="deduplicatedTargets.length > 1"
+                                       class="flex items-start gap-2 pt-2 border-t border-slate-100 text-xs text-slate-700 cursor-pointer">
+                                    <input type="checkbox" x-model="staggerTargets"
+                                           class="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500">
+                                    <span>
+                                        <strong>Sebar waktu kirim antar-grup (disarankan)</strong>
+                                        <span class="block text-[11px] text-slate-500">Acak urutan grup dan beri jeda {{ config('rajahemat.stagger_default_min_sec', 20) }}–{{ config('rajahemat.stagger_default_max_sec', 45) }} detik per grup agar tidak terbit serentak di detik yang sama.</span>
+                                    </span>
+                                </label>
                             </div>
                         </div>
                     </div>
@@ -393,6 +447,7 @@
                 <input type="hidden" name="source_caption" :value="selectedMessage?.caption || ''">
                 <input type="hidden" name="photo_file_id" :value="selectedMessage?.photo_file_id || ''">
                 <input type="hidden" name="mode" :value="mode">
+                <input type="hidden" name="stagger_targets" :value="mode === 'scheduled' && staggerTargets ? '1' : '0'">
                 <template x-for="(slot, idx) in (mode === 'scheduled' ? validScheduledTimes : [])" :key="'sched-' + idx">
                     <input type="hidden" name="scheduled_for_wibs[]" :value="slot">
                 </template>
@@ -410,6 +465,7 @@
                         <div>
                             Waktu:
                             <strong x-text="validScheduledTimes.length === 1 ? formatWibLabel(sortedScheduledTimes[0]) : (validScheduledTimes.length + ' jadwal terjadwal (total ' + (deduplicatedTargets.length * validScheduledTimes.length) + ' pengiriman)')"></strong>
+                            <span x-show="staggerTargets && deduplicatedTargets.length > 1" class="ml-1 text-xs text-emerald-700 font-medium">(disebar acak antar-grup)</span>
                         </div>
                         <div x-show="validScheduledTimes.length > 1" class="flex flex-wrap gap-1.5 mt-1.5">
                             <template x-for="(slot, idx) in sortedScheduledTimes" :key="'sum-' + idx">
@@ -419,6 +475,17 @@
                         </div>
                     </div>
                 </div>
+
+                <template x-if="safetyWarnings.length > 0">
+                    <div class="mb-4 rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 space-y-1">
+                        <div class="font-semibold">Pengingat Batas Aman Anti-Spam (Opsional):</div>
+                        <ul class="list-disc pl-5 space-y-0.5">
+                            <template x-for="(w, i) in safetyWarnings" :key="'sw-' + i">
+                                <li x-text="w"></li>
+                            </template>
+                        </ul>
+                    </div>
+                </template>
 
                 <button type="submit"
                         :disabled="!selectedMessage || !selectedMessage.can_be_forwarded || deduplicatedTargets.length === 0 || (mode === 'scheduled' && (validScheduledTimes.length === 0 || hasDuplicateSchedules || hasEmptySchedules))"

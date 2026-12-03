@@ -104,6 +104,7 @@ class DispatchController extends Controller
             'scheduled_for_wib' => ['nullable', 'string'],
             'scheduled_for_wibs' => ['nullable', 'array', 'max:'.DispatchCreator::MAX_BULK_SCHEDULES],
             'scheduled_for_wibs.*' => ['nullable', 'string'],
+            'stagger_targets' => ['nullable', 'boolean'],
         ]);
 
         $account = TelegramAccount::query()->findOrFail($data['telegram_account_id']);

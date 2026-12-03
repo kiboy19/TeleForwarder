@@ -87,6 +87,41 @@ class DispatchCreator
             $scheduleSlotsUtc = $this->resolveScheduledSlotsUtc($data);
         }
 
+        $staggerTargets = $mode === 'scheduled'
+            && filter_var($data['stagger_targets'] ?? false, FILTER_VALIDATE_BOOLEAN)
+            && $targets->count() > 1;
+        $staggerMinSec = max(0, (int) ($data['stagger_min_sec'] ?? config('rajahemat.stagger_default_min_sec', 20)));
+        $staggerMaxSec = max($staggerMinSec, (int) ($data['stagger_max_sec'] ?? config('rajahemat.stagger_default_max_sec', 45)));
+
+        /** @var array<int, array<int, array{group: mixed, scheduled_for_utc: CarbonImmutable|null}>> $slotTargetPlans */
+        $slotTargetPlans = [];
+        $maxAllowedUtc = CarbonImmutable::now('UTC')->addDays(365);
+        $errorField = array_key_exists('scheduled_for_wibs', $data) ? 'scheduled_for_wibs' : 'scheduled_for_wib';
+
+        foreach ($scheduleSlotsUtc as $idx => $scheduledForUtc) {
+            if ($staggerTargets && $scheduledForUtc !== null) {
+                $shuffled = $targets->shuffle()->values();
+                $cursorUtc = $scheduledForUtc;
+                $plan = [];
+                foreach ($shuffled as $pos => $group) {
+                    if ($pos > 0) {
+                        $cursorUtc = $cursorUtc->addSeconds(random_int($staggerMinSec, $staggerMaxSec));
+                    }
+                    if ($cursorUtc->gt($maxAllowedUtc)) {
+                        throw ValidationException::withMessages([
+                            $errorField => 'Sebaran waktu antar-grup melewati batas maksimal 365 hari Telegram. Majukan waktu jadwal atau matikan sebar waktu.',
+                        ]);
+                    }
+                    $plan[] = ['group' => $group, 'scheduled_for_utc' => $cursorUtc];
+                }
+                $slotTargetPlans[$idx] = $plan;
+            } else {
+                $slotTargetPlans[$idx] = $targets
+                    ->map(fn ($group) => ['group' => $group, 'scheduled_for_utc' => null])
+                    ->all();
+            }
+        }
+
         $sourceMessageId = (int) $data['source_message_id'];
         try {
             $verified = $this->tdlib->verifyMessage($account->id, (int) $account->store_bot_chat_id, $sourceMessageId);
@@ -144,7 +179,7 @@ class DispatchCreator
                 $captionExcerpt,
                 $mode,
                 $scheduleSlotsUtc,
-                $targets,
+                $slotTargetPlans,
                 $data
             ): Collection {
                 $now = now()->utc();
@@ -166,7 +201,8 @@ class DispatchCreator
                         'confirmed_at' => $now,
                     ]);
 
-                    foreach ($targets as $group) {
+                    foreach ($slotTargetPlans[$idx] as $entry) {
+                        $group = $entry['group'];
                         $target = DispatchTarget::create([
                             'dispatch_id' => $dispatch->id,
                             'saved_group_id' => $group->id,
@@ -175,6 +211,7 @@ class DispatchCreator
                             'target_name_snapshot' => $group->chat_title,
                             'topic_name_snapshot' => $group->topic_title,
                             'status' => 'pending',
+                            'scheduled_for_utc' => $entry['scheduled_for_utc'],
                         ]);
 
                         DispatchEvent::create([
