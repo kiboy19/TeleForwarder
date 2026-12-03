@@ -179,6 +179,7 @@
                 this.refMessagesError = '';
                 this.refMessages = [];
                 this.referenceMessage = null;
+                this.accountMessages = {};
                 try {
                     const url = '{{ url('/dispatches/accounts') }}/' + this.referenceAccountId + '/messages';
                     const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
@@ -396,11 +397,11 @@
 
                                         <template x-if="acc.id !== referenceAccountId && (accountMessages[acc.id]?.messages || []).length > 0">
                                             <select @change="chooseAccountMessage(acc.id, $event.target.value)"
+                                                    x-effect="$el.value = accountMessages[acc.id]?.selected?.message_id ? String(accountMessages[acc.id].selected.message_id) : ''"
                                                     class="w-full rounded border border-slate-300 px-2 py-1 text-[11px]">
                                                 <option value="">-- Pilih pesan promo untuk akun ini --</option>
                                                 <template x-for="m in (accountMessages[acc.id]?.messages || []).filter(x => x.can_be_forwarded)" :key="acc.id + '-' + m.message_id">
-                                                    <option :value="m.message_id"
-                                                            :selected="accountMessages[acc.id]?.selected?.message_id === m.message_id"
+                                                    <option :value="String(m.message_id)"
                                                             x-text="'#' + m.message_id + ' — ' + ((m.caption || '(Foto tanpa caption)').slice(0, 65))"></option>
                                                 </template>
                                             </select>

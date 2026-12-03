@@ -138,6 +138,7 @@ class CampaignScheduleGenerator
         $generatorWarnings = [];
         $sessionNumber = 0;
         $minAllowedTodayWib = $nowWib->addMinutes(5);
+        $lastTargetEndUtc = null;
 
         for ($dayIdx = 0; $dayIdx < $days; $dayIdx++) {
             $dayWib = $startDateWib->addDays($dayIdx);
@@ -155,41 +156,62 @@ class CampaignScheduleGenerator
                 }
             }
 
+            if ($lastTargetEndUtc !== null) {
+                $minNextDayCursorWib = $lastTargetEndUtc->setTimezone($tz)->addMinutes(5);
+                if ($cursor->lt($minNextDayCursorWib)) {
+                    $cursor = $minNextDayCursorWib;
+                }
+            }
+
             $daySessionIndex = 0;
             while ($cursor->lte($dayEndWib)) {
                 if ($daySessionIndex > 0 && $cursor->addSeconds($estimatedSpanSec)->gt($dayEndWib)) {
                     break;
                 }
 
-                // Assign groups fairly across accounts for this session.
+                // Assign groups fairly across accounts that still have per-account dispatch capacity.
+                $remainingAccounts = array_filter(
+                    $activeAccounts,
+                    fn ($acc, string $accId) => $dispatchesPerAccount[$accId] < $maxDispatchesPerAccount,
+                    ARRAY_FILTER_USE_BOTH
+                );
+                if ($remainingAccounts === []) {
+                    $generatorWarnings[] = "Kampanye dibatasi maksimal {$maxDispatchesTotal} pengiriman total ({$maxDispatchesPerAccount} per akun). Sebagian sesi akhir dipotong.";
+                    break 2;
+                }
+
                 $assignments = $this->assignGroupsForSession(
                     $eligibleGroups,
-                    $activeAccounts,
+                    $remainingAccounts,
                     $groupUsageCount,
                     $lastAccountForGroup,
                     $maxGroupsPerAcc,
                     $rng
                 );
 
-                // Filter accounts that received >= 1 group and check campaign dispatch caps.
+                // Build dispatches up to global & per-account caps without discarding already-built dispatches.
                 $sessionDispatches = [];
                 $sessionBaseUtc = $cursor->setTimezone('UTC');
                 $sessionMaxTargetUtc = $sessionBaseUtc;
-                $capHit = false;
+                $totalCapHit = false;
+                $perAccountCapHit = false;
 
-                $accountOrder = $rng->shuffleArray(array_keys($activeAccounts));
+                $accountOrder = $rng->shuffleArray(array_keys($remainingAccounts));
                 foreach ($accountOrder as $accId) {
                     $assignedGroups = $assignments[$accId] ?? [];
                     if ($assignedGroups === []) {
                         continue;
                     }
 
-                    if (
-                        $totalDispatches >= $maxDispatchesTotal
-                        || $dispatchesPerAccount[$accId] >= $maxDispatchesPerAccount
-                    ) {
-                        $capHit = true;
+                    if ($totalDispatches >= $maxDispatchesTotal) {
+                        $totalCapHit = true;
                         break;
+                    }
+
+                    if ($dispatchesPerAccount[$accId] >= $maxDispatchesPerAccount) {
+                        $perAccountCapHit = true;
+
+                        continue;
                     }
 
                     $shuffled = $rng->shuffleArray($assignedGroups);
@@ -241,10 +263,11 @@ class CampaignScheduleGenerator
                     $totalDispatches++;
                 }
 
-                if ($capHit || $sessionDispatches === []) {
-                    if ($capHit) {
-                        $generatorWarnings[] = "Kampanye dibatasi maksimal {$maxDispatchesTotal} pengiriman total ({$maxDispatchesPerAccount} per akun). Sebagian sesi akhir dipotong.";
-                    }
+                if ($perAccountCapHit || $totalCapHit) {
+                    $generatorWarnings[] = "Kampanye dibatasi maksimal {$maxDispatchesTotal} pengiriman total ({$maxDispatchesPerAccount} per akun). Sebagian sesi akhir dipotong.";
+                }
+
+                if ($sessionDispatches === []) {
                     break 2;
                 }
 
@@ -265,6 +288,12 @@ class CampaignScheduleGenerator
                     'dispatches' => $sessionDispatches,
                 ];
 
+                $lastTargetEndUtc = $sessionMaxTargetUtc;
+
+                if ($totalCapHit || $totalDispatches >= $maxDispatchesTotal) {
+                    break 2;
+                }
+
                 $daySessionIndex++;
                 $nextByInterval = $cursor->addMinutes($rng->getInt($intervalMinHours * 60, $intervalMaxHours * 60));
                 $nextAfterLastTarget = $sessionMaxTargetUtc->setTimezone($tz)->addMinutes(5);
@@ -279,6 +308,7 @@ class CampaignScheduleGenerator
         }
 
         $totalTargets = array_sum(array_column($sessions, 'total_targets'));
+        $actualTotalDispatches = array_sum(array_map(fn (array $s) => count($s['dispatches']), $sessions));
         $perAccountSummary = [];
         foreach ($activeAccounts as $accId => $acc) {
             $accTargets = 0;
@@ -304,7 +334,7 @@ class CampaignScheduleGenerator
             'sessions' => $sessions,
             'summary' => [
                 'total_sessions' => count($sessions),
-                'total_dispatches' => $totalDispatches,
+                'total_dispatches' => $actualTotalDispatches,
                 'total_targets' => $totalTargets,
                 'unique_groups_selected' => count($eligibleGroups),
                 'per_account' => $perAccountSummary,
@@ -355,6 +385,9 @@ class CampaignScheduleGenerator
             $group = $eligibleGroups[$key];
             $member = $group['members'][0];
             $accId = $member['account_id'];
+            if (! isset($assigned[$accId])) {
+                continue;
+            }
             if ($maxGroupsPerAcc !== null && count($assigned[$accId]) >= $maxGroupsPerAcc) {
                 continue;
             }
@@ -378,6 +411,9 @@ class CampaignScheduleGenerator
             $candidates = [];
             foreach ($group['members'] as $member) {
                 $accId = $member['account_id'];
+                if (! isset($assigned[$accId])) {
+                    continue;
+                }
                 if ($maxGroupsPerAcc !== null && count($assigned[$accId]) >= $maxGroupsPerAcc) {
                     continue;
                 }
