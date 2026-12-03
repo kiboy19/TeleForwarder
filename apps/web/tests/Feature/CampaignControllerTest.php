@@ -278,4 +278,22 @@ class CampaignControllerTest extends TestCase
         $this->assertSame(0, Dispatch::count());
         Queue::assertNothingPushed();
     }
+
+    public function test_campaigns_create_page_renders_shared_matrix_and_sidebar_navigation(): void
+    {
+        [$owner] = $this->seedTwoReadyAccounts();
+
+        $this->actingAs($owner)
+            ->get('/campaigns/create')
+            ->assertOk()
+            ->assertSee('Kampanye Multi-Akun')
+            ->assertSee('Grup Bersama')
+            ->assertSee('Acak Ulang')
+            ->assertSee('LPM Bersama 1');
+
+        $this->actingAs($owner)
+            ->get('/accounts')
+            ->assertOk()
+            ->assertSee('Kampanye Multi-Akun');
+    }
 }

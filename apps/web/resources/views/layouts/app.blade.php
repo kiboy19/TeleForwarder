@@ -41,6 +41,10 @@
                    class="block px-3 py-2 rounded-lg {{ request()->routeIs('dispatches.create') ? 'bg-emerald-600 text-white font-medium' : 'text-slate-300 hover:bg-slate-800' }}">
                     Buat Pengiriman
                 </a>
+                <a href="{{ route('campaigns.create') }}"
+                   class="block px-3 py-2 rounded-lg {{ request()->routeIs('campaigns.*') ? 'bg-emerald-600 text-white font-medium' : 'text-slate-300 hover:bg-slate-800' }}">
+                    Kampanye Multi-Akun
+                </a>
                 <a href="{{ route('schedules.index') }}"
                    class="block px-3 py-2 rounded-lg {{ request()->routeIs('schedules.*') ? 'bg-emerald-600 text-white font-medium' : 'text-slate-300 hover:bg-slate-800' }}">
                     Jadwal
