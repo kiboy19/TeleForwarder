@@ -18,4 +18,9 @@ return [
     'join_error_pacing_min_sec' => (int) env('RAJAHEMAT_JOIN_ERROR_PACING_MIN_SEC', 5),
     'join_error_pacing_max_sec' => (int) env('RAJAHEMAT_JOIN_ERROR_PACING_MAX_SEC', 10),
     'join_max_links_per_batch' => (int) env('RAJAHEMAT_JOIN_MAX_LINKS_PER_BATCH', 30),
+    'scheduled_stuck_minutes' => (int) env('RAJAHEMAT_SCHEDULED_STUCK_MINUTES', 15),
+    'stagger_default_min_sec' => (int) env('RAJAHEMAT_STAGGER_DEFAULT_MIN_SEC', 20),
+    'stagger_default_max_sec' => (int) env('RAJAHEMAT_STAGGER_DEFAULT_MAX_SEC', 45),
+    'campaign_max_dispatches' => (int) env('RAJAHEMAT_CAMPAIGN_MAX_DISPATCHES', 150),
+    'campaign_max_dispatches_per_account' => (int) env('RAJAHEMAT_CAMPAIGN_MAX_DISPATCHES_PER_ACCOUNT', 50),
 ];

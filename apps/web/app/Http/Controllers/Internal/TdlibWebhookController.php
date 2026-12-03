@@ -364,8 +364,11 @@ class TdlibWebhookController extends Controller
                 ->where('dispatch_targets.chat_id', $chatId)
                 ->whereRaw('COALESCE(dispatch_targets.topic_id, 0) = ?', [$topicId ?? 0])
                 ->where('dispatch_targets.status', 'scheduled')
-                ->whereBetween('dispatches.scheduled_for_utc', [$windowStart, $windowEnd])
-                ->orderBy('dispatches.scheduled_for_utc')
+                ->whereRaw(
+                    'COALESCE(dispatch_targets.scheduled_for_utc, dispatches.scheduled_for_utc) BETWEEN ? AND ?',
+                    [$windowStart, $windowEnd]
+                )
+                ->orderByRaw('COALESCE(dispatch_targets.scheduled_for_utc, dispatches.scheduled_for_utc) ASC')
                 ->with('dispatch')
                 ->lockForUpdate()
                 ->get();

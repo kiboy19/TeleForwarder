@@ -44,8 +44,12 @@ class ReconcileStaleTargetsCommand extends Command
             ->whereNull('telegram_accounts.archived_at')
             ->whereNotNull('telegram_accounts.telegram_user_id')
             ->where('dispatch_targets.status', 'scheduled')
-            ->whereNotNull('dispatches.scheduled_for_utc')
-            ->where('dispatches.scheduled_for_utc', '<=', $now->subSeconds(30))
+            ->whereRaw('COALESCE(dispatch_targets.scheduled_for_utc, dispatches.scheduled_for_utc) IS NOT NULL')
+            ->whereRaw(
+                'COALESCE(dispatch_targets.scheduled_for_utc, dispatches.scheduled_for_utc) <= ?',
+                [$now->subSeconds(30)]
+            )
+            ->orderByRaw('COALESCE(dispatch_targets.scheduled_for_utc, dispatches.scheduled_for_utc) ASC')
             ->limit(50)
             ->get();
 

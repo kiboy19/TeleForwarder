@@ -88,7 +88,7 @@ class DispatchHistoryController extends Controller
         return view('dispatches.show', [
             'dispatch' => $dispatch,
             'hasPreview' => $hasPreview,
-            'hasCancellable' => $dispatch->targets->contains(fn ($t) => in_array($t->status, ['pending', 'scheduled'], true)),
+            'hasCancellable' => $dispatch->targets->contains(fn ($t) => $t->status === 'pending' || $t->isCancellableScheduled()),
             'hasFailed' => $dispatch->targets->contains(fn ($t) => $t->status === 'failed'),
             'retryIdempotencyKey' => (string) Str::uuid(),
             'tz' => (string) config('rajahemat.display_timezone', 'Asia/Jakarta'),
@@ -103,9 +103,10 @@ class DispatchHistoryController extends Controller
             return back()->withErrors(['recheck' => $e->getMessage()]);
         }
 
-        $msg = match ($updated->status) {
-            'sent' => "Terverifikasi! Pesan untuk {$updated->target_name_snapshot} ditemukan sudah terkirim.",
-            'scheduled' => "Target {$updated->target_name_snapshot} masih berada di antrean terjadwal Telegram.",
+        $msg = match (true) {
+            $updated->status === 'sent' => "Terverifikasi! Pesan untuk {$updated->target_name_snapshot} ditemukan sudah terkirim.",
+            $updated->status === 'scheduled' => "Target {$updated->target_name_snapshot} masih berada di antrean terjadwal Telegram.",
+            $updated->status === 'needs_check' && $updated->error_code === 'SCHEDULE_STUCK_IN_TELEGRAM' => "Pesan untuk {$updated->target_name_snapshot} masih tertahan di jadwal Telegram lewat waktunya. Periksa status limit/@SpamBot akun ini atau klik Batalkan.",
             default => "Belum ditemukan bukti kuat pada 100 pesan terakhir untuk {$updated->target_name_snapshot}. Silakan cek grup langsung lalu lakukan Resolusi Manual.",
         };
 

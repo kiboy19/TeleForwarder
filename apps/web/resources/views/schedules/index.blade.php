@@ -50,6 +50,11 @@
                                         <span class="text-indigo-700">/ {{ $target->topic_name_snapshot }}</span>
                                     @endif
                                 </span>
+                                @if ($target->scheduled_for_utc)
+                                    <span class="ml-2 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-mono text-[10px]">
+                                        {{ $target->scheduled_for_utc->setTimezone($tz)->format('H:i:s') }} WIB
+                                    </span>
+                                @endif
                                 @if (! $target->savedGroup)
                                     <span class="ml-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-medium">
                                         Grup Dihapus

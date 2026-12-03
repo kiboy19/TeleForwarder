@@ -89,6 +89,7 @@
                         </div>
                         <div class="text-xs text-slate-500 mt-0.5">
                             Chat {{ $target->chat_id }}
+                            @if ($target->scheduled_for_utc) &middot; Jadwal {{ $target->scheduled_for_utc->setTimezone($tz)->format('d M H:i:s') }} WIB @endif
                             @if ($target->sent_message_id) &middot; Msg Terkirim #{{ $target->sent_message_id }} @endif
                             @if ($target->scheduled_message_id) &middot; Msg Jadwal #{{ $target->scheduled_message_id }} @endif
                             @if ($target->completed_at) &middot; Selesai {{ $target->completed_at->setTimezone($tz)->format('d M H:i') }} WIB @endif
@@ -109,11 +110,11 @@
                     <div class="flex flex-wrap items-center gap-2">
                         <span class="px-2.5 py-1 rounded-full text-xs font-medium {{ $badge[1] }}">{{ $badge[0] }}</span>
 
-                        @if (in_array($target->status, ['pending', 'scheduled'], true))
+                        @if ($target->status === 'pending' || $target->isCancellableScheduled())
                             <form method="POST" action="{{ route('targets.cancel', $target) }}">
                                 @csrf
                                 <button type="submit" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs">
-                                    Batalkan
+                                    {{ $target->status === 'needs_check' ? 'Batalkan dari Telegram' : 'Batalkan' }}
                                 </button>
                             </form>
                         @endif

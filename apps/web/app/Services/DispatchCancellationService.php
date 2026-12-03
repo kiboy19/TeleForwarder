@@ -44,7 +44,7 @@ class DispatchCancellationService
             });
         }
 
-        if ($target->status !== 'scheduled' || ! $target->scheduled_message_id) {
+        if (! $target->isCancellableScheduled()) {
             return $target;
         }
 
@@ -57,11 +57,12 @@ class DispatchCancellationService
             );
         }
 
+        $fromStatus = $target->status;
         DispatchEvent::create([
             'dispatch_target_id' => $target->id,
             'event_type' => 'cancel_requested',
-            'from_status' => 'scheduled',
-            'to_status' => 'scheduled',
+            'from_status' => $fromStatus,
+            'to_status' => $fromStatus,
             'external_ref' => (string) $target->scheduled_message_id,
             'created_at' => now()->utc(),
         ]);
@@ -80,14 +81,17 @@ class DispatchCancellationService
                 }
 
                 $now = now()->utc();
+                $prev = $locked->status;
                 $locked->update([
                     'status' => 'cancelled',
+                    'error_code' => null,
+                    'error_message' => null,
                     'completed_at' => $now,
                 ]);
                 DispatchEvent::create([
                     'dispatch_target_id' => $locked->id,
                     'event_type' => 'cancelled_confirmed',
-                    'from_status' => 'scheduled',
+                    'from_status' => $prev,
                     'to_status' => 'cancelled',
                     'external_ref' => (string) $locked->scheduled_message_id,
                     'created_at' => $now,
@@ -119,7 +123,14 @@ class DispatchCancellationService
         $summary = ['cancelled' => 0, 'already_sent' => 0, 'needs_check' => 0, 'errors' => 0];
 
         $targets = $dispatch->targets()
-            ->whereIn('status', ['pending', 'scheduled'])
+            ->where(function ($q): void {
+                $q->whereIn('status', ['pending', 'scheduled'])
+                    ->orWhere(function ($sq): void {
+                        $sq->where('status', 'needs_check')
+                            ->where('error_code', 'SCHEDULE_STUCK_IN_TELEGRAM')
+                            ->whereNotNull('scheduled_message_id');
+                    });
+            })
             ->get();
 
         foreach ($targets as $target) {

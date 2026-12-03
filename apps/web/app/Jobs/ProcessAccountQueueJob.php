@@ -79,6 +79,8 @@ class ProcessAccountQueueJob implements ShouldQueue
                     $q->whereNull('dispatch_targets.next_retry_at')
                         ->orWhere('dispatch_targets.next_retry_at', '<=', $now);
                 })
+                ->orderByRaw("CASE WHEN dispatches.mode = 'immediate' THEN 0 ELSE 1 END ASC")
+                ->orderByRaw('COALESCE(dispatch_targets.scheduled_for_utc, dispatches.scheduled_for_utc) ASC')
                 ->orderBy('dispatch_targets.id')
                 ->lockForUpdate()
                 ->first();
@@ -110,12 +112,13 @@ class ProcessAccountQueueJob implements ShouldQueue
 
         $dispatch = $target->dispatch;
         $now = now()->utc();
+        $effectiveScheduledForUtc = $target->effectiveScheduledForUtc();
 
         // Enforce FR-06: never silently send immediately if scheduled time already passed (< 15s left).
         if (
             $dispatch->mode === 'scheduled'
-            && $dispatch->scheduled_for_utc !== null
-            && $now->gte($dispatch->scheduled_for_utc->subSeconds(15))
+            && $effectiveScheduledForUtc !== null
+            && $now->gte($effectiveScheduledForUtc->subSeconds(15))
         ) {
             $this->markFailed($target, 'SCHEDULE_TIME_PASSED', $policy->humanMessage('SCHEDULE_TIME_PASSED'));
             $this->scheduleNextIfPending($account, $dispatch->mode);
@@ -151,8 +154,8 @@ class ProcessAccountQueueJob implements ShouldQueue
         // Re-check FR-06 15s cutoff immediately before forwarding in case verifyMessage() was slow.
         if (
             $dispatch->mode === 'scheduled'
-            && $dispatch->scheduled_for_utc !== null
-            && now()->utc()->gte($dispatch->scheduled_for_utc->subSeconds(15))
+            && $effectiveScheduledForUtc !== null
+            && now()->utc()->gte($effectiveScheduledForUtc->subSeconds(15))
         ) {
             $this->markFailed($target, 'SCHEDULE_TIME_PASSED', $policy->humanMessage('SCHEDULE_TIME_PASSED'));
             $this->scheduleNextIfPending($account, $dispatch->mode);
@@ -175,8 +178,8 @@ class ProcessAccountQueueJob implements ShouldQueue
                 messageId: (int) $dispatch->source_message_id,
                 toChatId: (int) $target->chat_id,
                 topicId: $target->topic_id !== null ? (int) $target->topic_id : null,
-                scheduleDateUtc: $dispatch->mode === 'scheduled' && $dispatch->scheduled_for_utc
-                    ? $dispatch->scheduled_for_utc->getTimestamp()
+                scheduleDateUtc: $dispatch->mode === 'scheduled' && $effectiveScheduledForUtc
+                    ? $effectiveScheduledForUtc->getTimestamp()
                     : null,
                 idempotencyRef: "{$dispatch->idempotency_key}:{$target->id}",
             );

@@ -36,8 +36,9 @@ class DispatchReconciler
             return $target;
         }
 
-        $expectedAfterUtc = $dispatch->mode === 'scheduled' && $dispatch->scheduled_for_utc
-            ? $dispatch->scheduled_for_utc->getTimestamp()
+        $effectiveScheduledForUtc = $target->effectiveScheduledForUtc();
+        $expectedAfterUtc = $dispatch->mode === 'scheduled' && $effectiveScheduledForUtc
+            ? $effectiveScheduledForUtc->getTimestamp()
             : ($target->locked_at?->getTimestamp() ?? $dispatch->confirmed_at->getTimestamp());
 
         try {
@@ -68,7 +69,7 @@ class DispatchReconciler
             ? (int) $res['sent_message_id']
             : null;
 
-        return DB::transaction(function () use ($target, $evidence, $sentMessageId, $historyLimit): DispatchTarget {
+        return DB::transaction(function () use ($target, $evidence, $sentMessageId, $historyLimit, $effectiveScheduledForUtc): DispatchTarget {
             $locked = DispatchTarget::query()->whereKey($target->id)->lockForUpdate()->firstOrFail();
             if (in_array($locked->status, self::TERMINAL_STATUSES, true)) {
                 return $locked;
@@ -78,6 +79,35 @@ class DispatchReconciler
             $from = $locked->status;
 
             if ($evidence === 'still_scheduled') {
+                $stuckMinutes = max(1, (int) config('rajahemat.scheduled_stuck_minutes', 15));
+                if (
+                    $effectiveScheduledForUtc !== null
+                    && $now->gte($effectiveScheduledForUtc->addMinutes($stuckMinutes))
+                ) {
+                    $overdueMinutes = max($stuckMinutes, (int) floor($effectiveScheduledForUtc->diffInMinutes($now)));
+                    $locked->update([
+                        'status' => 'needs_check',
+                        'error_code' => 'SCHEDULE_STUCK_IN_TELEGRAM',
+                        'error_message' => "Pesan masih tertahan di jadwal Telegram lebih dari {$stuckMinutes} menit setelah waktu kirim. Periksa apakah akun terkena pembatasan (@SpamBot) atau dilarang mengirim di grup ini.",
+                        'last_reconciled_at' => $now,
+                    ]);
+                    if ($from !== 'needs_check' || $locked->wasChanged('error_code')) {
+                        DispatchEvent::create([
+                            'dispatch_target_id' => $locked->id,
+                            'event_type' => 'marked_needs_check',
+                            'from_status' => $from,
+                            'to_status' => 'needs_check',
+                            'payload_sanitized' => [
+                                'evidence' => 'still_scheduled_overdue',
+                                'overdue_minutes' => $overdueMinutes,
+                            ],
+                            'created_at' => $now,
+                        ]);
+                    }
+
+                    return $locked->refresh();
+                }
+
                 $locked->update([
                     'status' => 'scheduled',
                     'error_code' => null,
