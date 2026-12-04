@@ -1,0 +1,1125 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Konsep 1: Emerald Ledger — Redesign UI Rajahemat Forward Promo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <style>
+    :root {
+      --bg-canvas: #F5F7F6;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F0F4F2;
+      --border-soft: #E2E8E5;
+      --border-strong: #CBD5D0;
+      --text-primary: #111815;
+      --text-secondary: #4B5B53;
+      --text-muted: #71837A;
+      --brand: #059669;
+      --brand-hover: #047857;
+      --brand-soft: #ECFDF5;
+      --brand-border: #A7F3D0;
+      --sky: #0284C7;
+      --sky-soft: #F0F9FF;
+      --amber: #B45309;
+      --amber-soft: #FFFBEB;
+      --amber-border: #FDE68A;
+      --rose: #DC2626;
+      --rose-soft: #FEF2F2;
+      --rose-border: #FECACA;
+      --radius-lg: 16px;
+      --radius-md: 11px;
+      --radius-sm: 8px;
+      --shadow-xs: 0 1px 2px rgba(17, 24, 21, 0.04);
+      --shadow-sm: 0 4px 12px rgba(17, 24, 21, 0.05);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    /* Concept Switcher Ribbon */
+    .concept-ribbon {
+      background: #111815;
+      color: #E5ECE8;
+      padding: 8px 20px;
+      font-size: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .concept-ribbon a {
+      color: #A7F3D0;
+      text-decoration: none;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(167, 243, 208, 0.25);
+      transition: background 150ms ease;
+    }
+    .concept-ribbon a:hover { background: rgba(167, 243, 208, 0.14); }
+    .concept-ribbon a.active-concept {
+      background: var(--brand);
+      color: #FFFFFF;
+      border-color: var(--brand);
+      font-weight: 600;
+    }
+
+    /* App Shell */
+    .app-shell {
+      display: grid;
+      grid-template-columns: 256px 1fr;
+      min-height: calc(100vh - 38px);
+    }
+
+    /* Sidebar */
+    .sidebar {
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border-soft);
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: 0;
+      height: calc(100vh - 38px);
+    }
+    .brand-block {
+      padding: 20px 20px 16px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #059669, #0D9488);
+      color: #FFFFFF;
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      box-shadow: 0 4px 10px rgba(5, 150, 105, 0.22);
+      flex-shrink: 0;
+    }
+    .brand-title { font-size: 15px; font-weight: 800; letter-spacing: -0.02em; }
+    .brand-sub { font-size: 11.5px; color: var(--text-muted); }
+
+    .nav-section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      padding: 16px 20px 6px;
+    }
+    .nav-list { padding: 0 12px; display: flex; flex-direction: column; gap: 3px; }
+    .nav-item {
+      width: 100%;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 500;
+      padding: 9px 12px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      text-align: left;
+      transition: background 150ms ease, color 150ms ease;
+    }
+    .nav-item-left { display: flex; align-items: center; gap: 10px; }
+    .nav-item i { width: 18px; text-align: center; font-size: 14px; color: var(--text-muted); }
+    .nav-item:hover { background: var(--bg-subtle); color: var(--text-primary); }
+    .nav-item.active {
+      background: var(--brand-soft);
+      color: var(--brand-hover);
+      font-weight: 700;
+    }
+    .nav-item.active i { color: var(--brand); }
+    .nav-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+    }
+    .nav-item.active .nav-badge { background: #D1FAE5; color: #065F46; }
+    .nav-badge.warn { background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber-border); }
+
+    .sidebar-footer {
+      margin-top: auto;
+      padding: 14px 16px;
+      border-top: 1px solid var(--border-soft);
+      background: #FAFCFB;
+    }
+    .user-chip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .user-avatar {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      background: #D1FAE5;
+      color: #065F46;
+      font-weight: 700;
+      font-size: 12px;
+      display: grid;
+      place-items: center;
+    }
+    .user-email { font-size: 12px; font-weight: 600; color: var(--text-primary); }
+    .user-role { font-size: 11px; color: var(--text-muted); }
+
+    /* Main Area */
+    .main-wrap { display: flex; flex-direction: column; min-width: 0; }
+    .topbar {
+      background: rgba(255, 255, 255, 0.9);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border-soft);
+      padding: 12px 28px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .health-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .acc-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-soft);
+      color: var(--text-secondary);
+    }
+    .dot { width: 7px; height: 7px; border-radius: 999px; }
+    .dot.green { background: #10B981; }
+    .dot.amber { background: #F59E0B; }
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+    .wib-clock {
+      font-size: 12px;
+      color: var(--text-secondary);
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: var(--bg-subtle);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .content { padding: 26px 28px 48px; max-width: 1180px; width: 100%; }
+    .page-view { display: none; }
+    .page-view.active { display: block; }
+
+    /* Header & Cards */
+    .page-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+    .page-title { font-size: 24px; font-weight: 800; letter-spacing: -0.025em; }
+    .page-desc { font-size: 13.5px; color: var(--text-secondary); margin-top: 4px; max-width: 68ch; }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      box-shadow: var(--shadow-xs);
+    }
+    .card-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .card-title i { color: var(--brand); }
+
+    /* Stats Strip */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .stat-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: 14px;
+      padding: 16px 18px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .stat-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      font-size: 17px;
+      flex-shrink: 0;
+    }
+    .stat-icon.em { background: var(--brand-soft); color: var(--brand); }
+    .stat-icon.sky { background: var(--sky-soft); color: var(--sky); }
+    .stat-icon.amb { background: var(--amber-soft); color: var(--amber); }
+    .stat-icon.ros { background: var(--rose-soft); color: var(--rose); }
+    .stat-val { font-size: 22px; font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; }
+    .stat-lbl { font-size: 12px; color: var(--text-muted); margin-top: 3px; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+      text-decoration: none;
+    }
+    .btn-primary { background: var(--brand); color: #FFFFFF; }
+    .btn-primary:hover { background: var(--brand-hover); }
+    .btn-secondary { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-strong); }
+    .btn-secondary:hover { background: var(--bg-subtle); }
+    .btn-soft { background: var(--brand-soft); color: var(--brand-hover); border-color: var(--brand-border); }
+    .btn-soft:hover { background: #D1FAE5; }
+    .btn-danger-soft { background: var(--rose-soft); color: var(--rose); border-color: var(--rose-border); }
+    .btn-danger-soft:hover { background: #FEE2E2; }
+    .btn-sm { font-size: 12px; padding: 6px 11px; border-radius: 8px; }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+    .badge-green { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
+    .badge-sky { background: #F0F9FF; color: #0369A1; border: 1px solid #BAE6FD; }
+    .badge-amber { background: #FFFBEB; color: #B45309; border: 1px solid #FDE68A; }
+    .badge-rose { background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; }
+    .badge-slate { background: #F1F5F3; color: #475550; border: 1px solid #DCE3DF; }
+
+    /* Inputs */
+    .input, .select, .textarea {
+      width: 100%;
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text-primary);
+      background: #FFFFFF;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 8px 12px;
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+    .input:focus, .select:focus, .textarea:focus {
+      outline: none;
+      border-color: var(--brand);
+      box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.14);
+    }
+    .field-label { display: block; font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px; }
+
+    /* Layouts */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .split-groups { display: grid; grid-template-columns: 330px 1fr; gap: 18px; align-items: start; }
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+    .row-between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .row-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    /* Account Cards */
+    .account-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-soft);
+      border-radius: 16px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .account-card.warn-card { border-color: #FCD34D; background: linear-gradient(180deg, #FFFDF7 0%, #FFFFFF 40%); }
+    .account-meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--text-secondary); }
+    .account-meta span { display: inline-flex; align-items: center; gap: 6px; }
+
+    /* Table / List rows */
+    .list-table { border: 1px solid var(--border-soft); border-radius: 12px; overflow: hidden; background: #FFFFFF; }
+    .list-row {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .list-row:last-child { border-bottom: none; }
+    .list-row:hover { background: #FAFCFB; }
+
+    /* Alert boxes */
+    .alert-amber {
+      background: var(--amber-soft);
+      border: 1px solid var(--amber-border);
+      color: #92400E;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 12.5px;
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+    .alert-rose {
+      background: var(--rose-soft);
+      border: 1px solid var(--rose-border);
+      color: #991B1B;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 12.5px;
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+
+    /* Stepper pills */
+    .step-badge {
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      background: var(--brand);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-grid;
+      place-items: center;
+    }
+
+    /* Promo thumbnail mock */
+    .promo-thumb {
+      width: 100%;
+      height: 150px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #064E3B 0%, #059669 55%, #14B8A6 100%);
+      color: #FFFFFF;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    /* Login mockup container */
+    .login-stage {
+      min-height: 540px;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at top right, #D1FAE5 0%, transparent 45%), var(--bg-canvas);
+      border: 1px dashed var(--border-strong);
+      border-radius: 20px;
+      padding: 32px 16px;
+    }
+    .login-box {
+      width: 100%;
+      max-width: 410px;
+      background: #FFFFFF;
+      border: 1px solid var(--border-soft);
+      border-radius: 20px;
+      padding: 32px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    @media (max-width: 980px) {
+      .app-shell { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; }
+      .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .split-groups, .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .content { padding: 18px 16px 36px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="concept-ribbon">
+    <div><i class="fa-solid fa-swatchbook" aria-hidden="true"></i> <strong>Preview Konsep Redesign UI</strong> — Konsep 1: <em>Emerald Ledger</em> (Light Operations Workspace)</div>
+    <div class="row-wrap">
+      <a href="index.html"><i class="fa-solid fa-grid-2" aria-hidden="true"></i> Ringkasan 3 Konsep</a>
+      <a href="concept-1-emerald-ledger.html" class="active-concept">1. Emerald Ledger</a>
+      <a href="concept-2-midnight-telemetry.html">2. Midnight Telemetry</a>
+      <a href="concept-3-telegram-studio.html">3. Telegram Studio</a>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand-block">
+        <div class="brand-mark"><i class="fa-brands fa-telegram" aria-hidden="true"></i></div>
+        <div>
+          <div class="brand-title">Rajahemat</div>
+          <div class="brand-sub">Forward Promo Console</div>
+        </div>
+      </div>
+
+      <div class="nav-section-label">Manajemen Akun &amp; Grup</div>
+      <nav class="nav-list" aria-label="Menu utama">
+        <button class="nav-item active" data-page="accounts">
+          <span class="nav-item-left"><i class="fa-solid fa-users-gear" aria-hidden="true"></i> Akun Telegram</span>
+          <span class="nav-badge">3</span>
+        </button>
+        <button class="nav-item" data-page="groups">
+          <span class="nav-item-left"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Grup Tersimpan</span>
+          <span class="nav-badge">44</span>
+        </button>
+        <button class="nav-item" data-page="joins">
+          <span class="nav-item-left"><i class="fa-solid fa-user-plus" aria-hidden="true"></i> Join Grup</span>
+        </button>
+      </nav>
+
+      <div class="nav-section-label">Distribusi &amp; Jadwal Promo</div>
+      <nav class="nav-list" aria-label="Menu distribusi">
+        <button class="nav-item" data-page="dispatch">
+          <span class="nav-item-left"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Buat Pengiriman</span>
+        </button>
+        <button class="nav-item" data-page="campaign">
+          <span class="nav-item-left"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Kampanye Multi-Akun</span>
+          <span class="nav-badge">Baru</span>
+        </button>
+        <button class="nav-item" data-page="schedules">
+          <span class="nav-item-left"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i> Jadwal Aktif</span>
+          <span class="nav-badge">12</span>
+        </button>
+        <button class="nav-item" data-page="history">
+          <span class="nav-item-left"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> Riwayat</span>
+          <span class="nav-badge warn">2</span>
+        </button>
+      </nav>
+
+      <div class="nav-section-label">Lainnya</div>
+      <nav class="nav-list">
+        <button class="nav-item" data-page="login">
+          <span class="nav-item-left"><i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> Preview Layar Login</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-chip">
+          <div class="user-avatar">OR</div>
+          <div>
+            <div class="user-email">owner@rajahemat.id</div>
+            <div class="user-role">Pemilik Dashboard</div>
+          </div>
+        </div>
+        <button class="btn btn-secondary btn-sm" style="width:100%">
+          <i class="fa-solid fa-arrow-right-from-bracket" aria-hidden="true"></i> Keluar
+        </button>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="health-strip">
+          <span class="acc-pill"><span class="dot green"></span> Bima · Siap</span>
+          <span class="acc-pill"><span class="dot green"></span> Ivan · Siap</span>
+          <span class="acc-pill"><span class="dot amber"></span> Rayyan · Limit</span>
+        </div>
+        <div class="topbar-right">
+          <span class="wib-clock mono"><i class="fa-regular fa-clock" aria-hidden="true"></i> 05 Des 2026 · 09:15 WIB</span>
+          <button class="btn btn-primary btn-sm" data-jump="campaign">
+            <i class="fa-solid fa-bolt" aria-hidden="true"></i> Buat Kampanye
+          </button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- 1. AKUN TELEGRAM -->
+        <section class="page-view active" id="page-accounts">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Akun Telegram</h1>
+              <p class="page-desc">Kelola koneksi sesi TDLib terisolasi per akun, bot toko sumber promo, serta kontrol antrean pengiriman.</p>
+            </div>
+            <button class="btn btn-primary"><i class="fa-solid fa-plus" aria-hidden="true"></i> Tambah Akun Baru</button>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-box">
+              <div class="stat-icon em"><i class="fa-solid fa-circle-check" aria-hidden="true"></i></div>
+              <div><div class="stat-val">2 / 3</div><div class="stat-lbl">Akun Siap Kirim</div></div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-icon sky"><i class="fa-solid fa-layer-group" aria-hidden="true"></i></div>
+              <div><div class="stat-val">44</div><div class="stat-lbl">Grup Aktif Unik</div></div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-icon em"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i></div>
+              <div><div class="stat-val">132</div><div class="stat-lbl">Target Terjadwal</div></div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-icon amb"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></div>
+              <div><div class="stat-val">2</div><div class="stat-lbl">Perlu Dicek</div></div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="account-card">
+              <div class="row-between">
+                <div class="row-wrap">
+                  <div class="stat-icon em" style="width:40px;height:40px;"><i class="fa-brands fa-telegram" aria-hidden="true"></i></div>
+                  <div>
+                    <div style="font-size:15px;font-weight:700;">Bima <span class="mono" style="font-size:12px;color:var(--text-muted);font-weight:500;">@bimaprakoso19</span></div>
+                    <div style="font-size:12px;color:var(--text-muted);">Bot Toko: <strong style="color:var(--text-primary);">@rajahemat_bot</strong> · Terhubung 24 jam lalu</div>
+                  </div>
+                </div>
+                <span class="badge badge-green"><i class="fa-solid fa-signal" aria-hidden="true"></i> Siap</span>
+              </div>
+              <div class="account-meta">
+                <span><i class="fa-solid fa-users" aria-hidden="true"></i> 44 grup aktif</span>
+                <span><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> 0 menunggu</span>
+                <span><i class="fa-regular fa-calendar" aria-hidden="true"></i> 66 terjadwal</span>
+              </div>
+              <div class="row-wrap">
+                <button class="btn btn-soft btn-sm" data-jump="groups"><i class="fa-solid fa-folder-open" aria-hidden="true"></i> Kelola Grup</button>
+                <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-robot" aria-hidden="true"></i> Resolve Bot Toko</button>
+                <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-plug-circle-xmark" aria-hidden="true"></i> Putus Koneksi</button>
+                <button class="btn btn-danger-soft btn-sm"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i> Logout</button>
+              </div>
+            </div>
+
+            <div class="account-card">
+              <div class="row-between">
+                <div class="row-wrap">
+                  <div class="stat-icon sky" style="width:40px;height:40px;"><i class="fa-brands fa-telegram" aria-hidden="true"></i></div>
+                  <div>
+                    <div style="font-size:15px;font-weight:700;">Ivan <span class="mono" style="font-size:12px;color:var(--text-muted);font-weight:500;">@officialkiboy</span></div>
+                    <div style="font-size:12px;color:var(--text-muted);">Bot Toko: <strong style="color:var(--text-primary);">@rajahemat_bot</strong> · Terhubung 18 jam lalu</div>
+                  </div>
+                </div>
+                <span class="badge badge-green"><i class="fa-solid fa-signal" aria-hidden="true"></i> Siap</span>
+              </div>
+              <div class="account-meta">
+                <span><i class="fa-solid fa-users" aria-hidden="true"></i> 39 grup aktif</span>
+                <span><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> 0 menunggu</span>
+                <span><i class="fa-regular fa-calendar" aria-hidden="true"></i> 66 terjadwal</span>
+              </div>
+              <div class="row-wrap">
+                <button class="btn btn-soft btn-sm" data-jump="groups"><i class="fa-solid fa-folder-open" aria-hidden="true"></i> Kelola Grup</button>
+                <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-robot" aria-hidden="true"></i> Resolve Bot Toko</button>
+                <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-plug-circle-xmark" aria-hidden="true"></i> Putus Koneksi</button>
+              </div>
+            </div>
+
+            <div class="account-card warn-card">
+              <div class="row-between">
+                <div class="row-wrap">
+                  <div class="stat-icon amb" style="width:40px;height:40px;"><i class="fa-solid fa-shield-exclamation" aria-hidden="true"></i></div>
+                  <div>
+                    <div style="font-size:15px;font-weight:700;">Rayyan <span class="mono" style="font-size:12px;color:var(--text-muted);font-weight:500;">@boyingseptiadi19</span></div>
+                    <div style="font-size:12px;color:var(--amber);">Antrean dijeda — Terdeteksi jadwal tertahan di Telegram (@SpamBot)</div>
+                  </div>
+                </div>
+                <span class="badge badge-amber"><i class="fa-solid fa-pause" aria-hidden="true"></i> Dijeda</span>
+              </div>
+              <div class="row-wrap">
+                <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Reconnect</button>
+                <button class="btn btn-danger-soft btn-sm"><i class="fa-solid fa-ban" aria-hidden="true"></i> Batalkan Antrean Tertunda</button>
+                <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-box-archive" aria-hidden="true"></i> Arsipkan</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. GRUP TERSIMPAN -->
+        <section class="page-view" id="page-groups">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Grup Tersimpan · Bima</h1>
+              <p class="page-desc">Kelola grup LPM tujuan, topik forum, tag pengelompokan, catatan aturan posting, serta salin link grup satuan maupun massal.</p>
+            </div>
+            <div class="row-wrap">
+              <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Sinkronkan Link (4)</button>
+              <button class="btn btn-primary btn-sm"><i class="fa-regular fa-copy" aria-hidden="true"></i> Salin Semua Link (40)</button>
+            </div>
+          </div>
+
+          <div class="split-groups">
+            <div class="stack">
+              <div class="card">
+                <div class="card-title"><i class="fa-brands fa-telegram" aria-hidden="true"></i> Tambah dari Telegram</div>
+                <div class="row-wrap" style="margin-bottom:12px;">
+                  <input class="input" style="flex:1" placeholder="Cari nama grup baru...">
+                  <button class="btn btn-primary btn-sm"><i class="fa-solid fa-download" aria-hidden="true"></i> Muat</button>
+                </div>
+                <div class="list-table">
+                  <div class="list-row">
+                    <div>
+                      <div style="font-weight:600;">LPM PROMO DIGITAL 24H</div>
+                      <div class="mono" style="font-size:11px;color:var(--text-muted);">t.me/lpmpromodigital</div>
+                    </div>
+                    <button class="btn btn-soft btn-sm"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
+                  </div>
+                  <div class="list-row">
+                    <div>
+                      <div style="font-weight:600;">Forum Jual Beli AI <span class="badge badge-sky">Forum</span></div>
+                      <div class="mono" style="font-size:11px;color:var(--text-muted);">Pilih topik...</div>
+                    </div>
+                    <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-comments" aria-hidden="true"></i></button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-title"><i class="fa-solid fa-tags" aria-hidden="true"></i> Tag Akun Bima</div>
+                <div class="row-wrap" style="margin-bottom:12px;">
+                  <span class="badge badge-green">#LPM-Utama <i class="fa-solid fa-xmark" aria-hidden="true"></i></span>
+                  <span class="badge badge-slate">#LPM-Pagi <i class="fa-solid fa-xmark" aria-hidden="true"></i></span>
+                  <span class="badge badge-slate">#Forum-Lapak <i class="fa-solid fa-xmark" aria-hidden="true"></i></span>
+                </div>
+                <div class="row-wrap">
+                  <input class="input" style="flex:1" placeholder="Nama tag baru...">
+                  <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-plus" aria-hidden="true"></i> Tambah</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="stack">
+              <div class="card" style="padding:14px;">
+                <div class="row-wrap">
+                  <input class="input" style="flex:1" placeholder="Cari grup tersimpan, topik, atau catatan...">
+                  <select class="select" style="width:160px"><option>Semua Tag</option><option>#LPM-Utama</option></select>
+                  <button class="btn btn-primary btn-sm"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filter</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="row-between" style="margin-bottom:10px;">
+                  <div>
+                    <div style="font-weight:700;font-size:14.5px;">LPM JUALAN. CEK PINNED</div>
+                    <div class="mono" style="font-size:11.5px;color:var(--text-muted);">ID: -1001487018151 · https://t.me/lpmjualancekpinned</div>
+                  </div>
+                  <div class="row-wrap">
+                    <span class="badge badge-green"><i class="fa-solid fa-check" aria-hidden="true"></i> Aktif</span>
+                    <button class="btn btn-soft btn-sm"><i class="fa-regular fa-copy" aria-hidden="true"></i> Salin Link</button>
+                    <button class="btn btn-danger-soft btn-sm"><i class="fa-regular fa-trash-can" aria-hidden="true"></i> Hapus</button>
+                  </div>
+                </div>
+                <div class="grid-2" style="margin-bottom:10px;">
+                  <div>
+                    <label class="field-label">Link Grup Telegram</label>
+                    <input class="input mono" value="https://t.me/lpmjualancekpinned">
+                  </div>
+                  <div>
+                    <label class="field-label">Catatan Aturan Posting</label>
+                    <input class="input" value="Maks 1x per 3 jam, wajib pakai gambar">
+                  </div>
+                </div>
+                <div class="row-between">
+                  <div class="row-wrap">
+                    <span class="badge badge-green"><i class="fa-solid fa-tag" aria-hidden="true"></i> LPM-Utama</span>
+                    <span class="badge badge-slate">+ LPM-Pagi</span>
+                  </div>
+                  <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Simpan Perubahan</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="row-between" style="margin-bottom:10px;">
+                  <div>
+                    <div style="font-weight:700;font-size:14.5px;">Xavie Store | Lapak Jual Beli <span class="badge badge-sky">/ LAPAK JUAL BELI</span></div>
+                    <div class="mono" style="font-size:11.5px;color:var(--text-muted);">ID: -1003506608909 · Grup privat (isi link manual)</div>
+                  </div>
+                  <div class="row-wrap">
+                    <span class="badge badge-green"><i class="fa-solid fa-check" aria-hidden="true"></i> Aktif</span>
+                    <button class="btn btn-danger-soft btn-sm"><i class="fa-regular fa-trash-can" aria-hidden="true"></i> Hapus</button>
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div>
+                    <label class="field-label">Link Grup Telegram (Opsional)</label>
+                    <input class="input" placeholder="https://t.me/+invitehash">
+                  </div>
+                  <div>
+                    <label class="field-label">Catatan Aturan Posting</label>
+                    <input class="input" placeholder="Mis. Slow mode 15 menit">
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. JOIN GRUP -->
+        <section class="page-view" id="page-joins">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Join Grup Otomatis dari Link</h1>
+              <p class="page-desc">Tempel daftar link grup Telegram (1 baris = 1 link) untuk digabungkan secara otomatis oleh satu atau banyak akun dengan jeda aman 30–60 detik.</p>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="card stack">
+              <div class="card-title"><i class="fa-solid fa-link" aria-hidden="true"></i> Daftar Link Grup (Maks. 30 Link)</div>
+              <textarea class="textarea mono" rows="7">https://t.me/lpmjualancekpinned
+https://t.me/lpmnokos_id
+https://t.me/+AbCdEfGhIjKlMnOp</textarea>
+              <div>
+                <label class="field-label">Pilih Akun Peserta Join</label>
+                <div class="row-wrap">
+                  <span class="badge badge-green"><i class="fa-solid fa-square-check" aria-hidden="true"></i> Bima (Siap)</span>
+                  <span class="badge badge-green"><i class="fa-solid fa-square-check" aria-hidden="true"></i> Ivan (Siap)</span>
+                </div>
+              </div>
+              <button class="btn btn-primary"><i class="fa-solid fa-user-plus" aria-hidden="true"></i> Mulai Antrean Join (6 Item)</button>
+            </div>
+
+            <div class="card">
+              <div class="card-title"><i class="fa-solid fa-list-check" aria-hidden="true"></i> Riwayat Batch Join Terbaru</div>
+              <div class="list-table">
+                <div class="list-row">
+                  <div>
+                    <div style="font-weight:700;">Batch #14 · 2 Akun · 12 Link</div>
+                    <div style="font-size:12px;color:var(--text-muted);">04 Des 2026, 14:20 WIB</div>
+                  </div>
+                  <div class="row-wrap">
+                    <span class="badge badge-green">10 Berhasil</span>
+                    <span class="badge badge-sky">2 Sudah Member</span>
+                  </div>
+                </div>
+                <div class="list-row">
+                  <div>
+                    <div style="font-weight:700;">Batch #13 · 1 Akun · 8 Link</div>
+                    <div style="font-size:12px;color:var(--text-muted);">03 Des 2026, 11:05 WIB</div>
+                  </div>
+                  <div class="row-wrap">
+                    <span class="badge badge-green">7 Berhasil</span>
+                    <span class="badge badge-amber">1 Menunggu Approval</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. BUAT PENGIRIMAN (1 AKUN) -->
+        <section class="page-view" id="page-dispatch">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Buat Pengiriman Promo (1 Akun)</h1>
+              <p class="page-desc">Kirim langsung atau jadwalkan massal dari satu akun dengan fitur Pilih Semua grup dan sebar waktu otomatis antar-grup.</p>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <div class="card-title"><span class="step-badge">1</span> Pilih Akun &amp; Pesan Broadcast Bot Toko</div>
+              <div class="grid-2">
+                <div class="list-table">
+                  <div class="list-row" style="background:var(--brand-soft);">
+                    <div>
+                      <div class="mono" style="font-size:11px;color:var(--brand-hover);">#9042 · Dapat Diteruskan</div>
+                      <div style="font-weight:600;margin-top:2px;">PROMO CHATGPT+ PRIVATE BERGARANSI! Fresh Bill 100% Private...</div>
+                    </div>
+                    <i class="fa-solid fa-circle-check" style="color:var(--brand);" aria-hidden="true"></i>
+                  </div>
+                  <div class="list-row">
+                    <div>
+                      <div class="mono" style="font-size:11px;color:var(--text-muted);">#9038 · Dapat Diteruskan</div>
+                      <div style="font-weight:500;margin-top:2px;">OPEN RESELLER CANVA PRO &amp; NETFLIX 4K UHD HARGA GROSIR...</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="promo-thumb">
+                  <span class="badge badge-green" style="width:fit-content;"><i class="fa-solid fa-image" aria-hidden="true"></i> Preview Foto Promo #9042</span>
+                  <div>
+                    <div style="font-weight:800;font-size:16px;">PROMO CHATGPT+ PRIVATE</div>
+                    <div style="font-size:12px;opacity:0.9;">Fresh Bill VCC Indo · Garansi Penuh · Ready Stok</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title"><span class="step-badge">2</span> Tujuan &amp; Jadwal Pengiriman</div>
+              <div class="grid-2">
+                <div>
+                  <div class="row-between" style="margin-bottom:8px;">
+                    <span class="field-label" style="margin:0;">Pilih Grup Individual</span>
+                    <label style="font-size:12px;font-weight:600;color:var(--brand);cursor:pointer;"><input type="checkbox" checked> Pilih Semua (20)</label>
+                  </div>
+                  <div class="list-table">
+                    <div class="list-row"><span><input type="checkbox" checked> Apps Premium | Gemini Pro</span><span class="badge badge-slate">Aktif</span></div>
+                    <div class="list-row"><span><input type="checkbox" checked> GRUP JUAL BELI | ZIPREMIUM</span><span class="badge badge-slate">Aktif</span></div>
+                    <div class="list-row"><span><input type="checkbox" checked> IO-Buy and Sell</span><span class="badge badge-slate">Aktif</span></div>
+                  </div>
+                </div>
+                <div class="stack">
+                  <div style="border:1px solid var(--border-soft);border-radius:12px;padding:14px;">
+                    <div class="field-label">Mode Waktu Pengiriman (WIB)</div>
+                    <div class="row-wrap" style="margin-bottom:10px;">
+                      <label style="font-size:13px;"><input type="radio" name="m1"> Kirim Sekarang</label>
+                      <label style="font-size:13px;font-weight:700;"><input type="radio" name="m1" checked> Jadwalkan Massal (WIB)</label>
+                    </div>
+                    <div class="stack" style="gap:8px;margin-bottom:10px;">
+                      <div class="row-wrap"><span class="mono" style="font-size:11px;">#1</span><input class="input" style="flex:1" value="05/12/2026 09:30"></div>
+                      <div class="row-wrap"><span class="mono" style="font-size:11px;">#2</span><input class="input" style="flex:1" value="05/12/2026 13:00"></div>
+                    </div>
+                    <div class="row-wrap" style="margin-bottom:10px;">
+                      <button class="btn btn-soft btn-sm"><i class="fa-solid fa-plus" aria-hidden="true"></i> Tambah Jadwal (+1 Jam)</button>
+                      <button class="btn btn-secondary btn-sm"><i class="fa-regular fa-calendar-plus" aria-hidden="true"></i> Besok (Jam Sama)</button>
+                    </div>
+                    <label style="font-size:12px;color:var(--text-secondary);display:flex;gap:8px;align-items:flex-start;">
+                      <input type="checkbox" checked style="margin-top:3px;">
+                      <span><strong>Sebar waktu antar-grup (20–45 dtk acak)</strong> agar pesan tidak terbit serentak di satu detik.</span>
+                    </label>
+                  </div>
+                  <button class="btn btn-primary"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Konfirmasi &amp; Jadwalkan 2 Pengiriman</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. KAMPANYE MULTI-AKUN -->
+        <section class="page-view" id="page-campaign">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Kampanye Multi-Akun</h1>
+              <p class="page-desc">Tampilkan grup bersama lintas akun, bagi &amp; acak beban kirim secara adil, dan jadwalkan otomatis pada jam aktif manusia (09:00–21:00 WIB).</p>
+            </div>
+            <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-shuffle" aria-hidden="true"></i> Acak Ulang Preview</button>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <div class="card-title"><span class="step-badge">1</span> Matriks Grup Bersama Lintas Akun</div>
+              <div class="row-between" style="margin-bottom:12px;">
+                <div class="row-wrap">
+                  <button class="btn btn-primary btn-sm">Semua Grup (44)</button>
+                  <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-people-arrows" aria-hidden="true"></i> Grup Bersama ≥2 Akun (38)</button>
+                  <input class="input" style="width:220px" placeholder="Cari grup atau topik...">
+                </div>
+                <span class="badge badge-green"><i class="fa-solid fa-check-double" aria-hidden="true"></i> 44 grup dipilih</span>
+              </div>
+              <div class="list-table">
+                <div class="list-row">
+                  <span><input type="checkbox" checked> <strong>LPM JUALAN. CEK PINNED</strong></span>
+                  <div class="row-wrap"><span class="badge badge-sky">Bima</span><span class="badge badge-sky">Ivan</span></div>
+                </div>
+                <div class="list-row">
+                  <span><input type="checkbox" checked> <strong>GRUP JUAL BELI | ZIPREMIUM</strong></span>
+                  <div class="row-wrap"><span class="badge badge-sky">Bima</span><span class="badge badge-sky">Ivan</span></div>
+                </div>
+                <div class="list-row">
+                  <span><input type="checkbox" checked> <strong>LPM NOKOS-!!!</strong></span>
+                  <div class="row-wrap"><span class="badge badge-sky">Bima</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title"><span class="step-badge">2</span> Preview Rencana Jadwal Jam Aktif Manusia</div>
+              <div class="alert-amber" style="margin-bottom:14px;">
+                <i class="fa-solid fa-shield-halved" style="margin-top:2px;" aria-hidden="true"></i>
+                <div><strong>Mode Aman Aktif:</strong> 44 grup dibagi rata ke 2 akun (22 grup/akun/sesi), interval acak 3–4 jam, sebar 20–45 detik per grup, dan digilir ulang di tiap sesi.</div>
+              </div>
+              <div class="grid-2">
+                <div style="border:1px solid var(--border-soft);border-radius:12px;padding:14px;">
+                  <div class="row-between" style="margin-bottom:10px;">
+                    <strong><i class="fa-regular fa-sun" style="color:#D97706;" aria-hidden="true"></i> Sesi #1 · 05 Des (~09:18 WIB)</strong>
+                    <span class="badge badge-green">44 grup</span>
+                  </div>
+                  <div class="stack" style="gap:8px;font-size:12.5px;">
+                    <div style="background:var(--bg-subtle);padding:10px;border-radius:9px;">
+                      <div class="row-between"><strong>Bima (22 grup)</strong><span class="mono" style="color:var(--brand-hover);">09:18:12 – 09:30:40 WIB</span></div>
+                      <div style="color:var(--text-muted);margin-top:4px;">LPM Jualan, LPM Nokos, IO-Buy and Sell, +19 grup</div>
+                    </div>
+                    <div style="background:var(--bg-subtle);padding:10px;border-radius:9px;">
+                      <div class="row-between"><strong>Ivan (22 grup)</strong><span class="mono" style="color:var(--brand-hover);">09:19:04 – 09:31:15 WIB</span></div>
+                      <div style="color:var(--text-muted);margin-top:4px;">Zipremium, Apps Premium, JB Akun Sosmed, +19 grup</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div style="border:1px solid var(--border-soft);border-radius:12px;padding:14px;">
+                  <div class="row-between" style="margin-bottom:10px;">
+                    <strong><i class="fa-solid fa-cloud-sun" style="color:#0284C7;" aria-hidden="true"></i> Sesi #2 · 05 Des (~12:52 WIB)</strong>
+                    <span class="badge badge-green">44 grup · Diacak Ulang</span>
+                  </div>
+                  <div class="stack" style="gap:8px;font-size:12.5px;">
+                    <div style="background:var(--bg-subtle);padding:10px;border-radius:9px;">
+                      <div class="row-between"><strong>Bima (22 grup)</strong><span class="mono" style="color:var(--brand-hover);">12:52:09 – 13:04:18 WIB</span></div>
+                      <div style="color:var(--text-muted);margin-top:4px;">Zipremium, Apps Premium, +20 grup (rotasi akun)</div>
+                    </div>
+                    <div style="background:var(--bg-subtle);padding:10px;border-radius:9px;">
+                      <div class="row-between"><strong>Ivan (22 grup)</strong><span class="mono" style="color:var(--brand-hover);">12:53:11 – 13:05:22 WIB</span></div>
+                      <div style="color:var(--text-muted);margin-top:4px;">LPM Jualan, IO-Buy and Sell, +20 grup (rotasi akun)</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div style="margin-top:16px;" class="row-between">
+                <div style="font-size:13px;color:var(--text-secondary);">Total <strong>4 sesi · 176 target</strong> (88/akun/hari — aman di bawah batas 100/hari)</div>
+                <button class="btn btn-primary"><i class="fa-solid fa-rocket" aria-hidden="true"></i> Konfirmasi &amp; Jadwalkan Kampanye</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. JADWAL AKTIF -->
+        <section class="page-view" id="page-schedules">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Jadwal Pengiriman Aktif</h1>
+              <p class="page-desc">Seluruh jadwal berjalan langsung di server Telegram meski browser ditutup. Jam terbit per grup ditampilkan dalam WIB.</p>
+            </div>
+          </div>
+          <div class="card">
+            <div class="row-between" style="padding-bottom:14px;border-bottom:1px solid var(--border-soft);margin-bottom:12px;">
+              <div>
+                <div style="font-size:12px;color:var(--text-muted);"><i class="fa-brands fa-telegram" aria-hidden="true"></i> Akun: <strong>Bima</strong> · Pesan #9042</div>
+                <div style="font-size:18px;font-weight:800;color:var(--brand-hover);margin-top:2px;">05 Des 2026, 09:18 WIB</div>
+              </div>
+              <div class="row-wrap">
+                <button class="btn btn-secondary btn-sm" data-jump="history"><i class="fa-solid fa-eye" aria-hidden="true"></i> Detail</button>
+                <button class="btn btn-danger-soft btn-sm"><i class="fa-solid fa-ban" aria-hidden="true"></i> Batalkan Sisa</button>
+              </div>
+            </div>
+            <div class="list-table">
+              <div class="list-row">
+                <div class="row-wrap">
+                  <strong>LPM JUALAN. CEK PINNED</strong>
+                  <span class="badge badge-green mono">09:18:12 WIB</span>
+                </div>
+                <div class="row-wrap">
+                  <span class="badge badge-sky"><i class="fa-regular fa-clock" aria-hidden="true"></i> Terjadwal</span>
+                  <button class="btn btn-danger-soft btn-sm"><i class="fa-solid fa-xmark" aria-hidden="true"></i> Batalkan</button>
+                </div>
+              </div>
+              <div class="list-row">
+                <div class="row-wrap">
+                  <strong>GRUP JUAL BELI | ZIPREMIUM</strong>
+                  <span class="badge badge-green mono">09:18:41 WIB</span>
+                </div>
+                <div class="row-wrap">
+                  <span class="badge badge-sky"><i class="fa-regular fa-clock" aria-hidden="true"></i> Terjadwal</span>
+                  <button class="btn btn-danger-soft btn-sm"><i class="fa-solid fa-xmark" aria-hidden="true"></i> Batalkan</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. RIWAYAT & DETAIL -->
+        <section class="page-view" id="page-history">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Riwayat &amp; Pemantauan Pengiriman</h1>
+              <p class="page-desc">Audit hasil pengiriman, deteksi dini jadwal tertahan di Telegram, resolusi manual, dan coba ulang target gagal.</p>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <div class="row-between" style="margin-bottom:12px;">
+                <div>
+                  <div style="font-weight:800;font-size:15px;">#168 · Bima <span class="badge badge-green" style="margin-left:6px;"><i class="fa-solid fa-check-double" aria-hidden="true"></i> 22 Terkirim</span></div>
+                  <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Jadwal: 04 Des 2026 16:15 WIB · PROMO CHATGPT+ PRIVATE BERGARANSI</div>
+                </div>
+                <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i> Detail</button>
+              </div>
+            </div>
+
+            <div class="card" style="border-color:var(--amber-border);">
+              <div class="row-between" style="margin-bottom:12px;">
+                <div>
+                  <div style="font-weight:800;font-size:15px;">#162 · Rayyan <span class="badge badge-amber" style="margin-left:6px;"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> 44 Perlu Dicek</span></div>
+                  <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Jadwal: 03 Des 2026 14:40 WIB</div>
+                </div>
+                <button class="btn btn-danger-soft btn-sm"><i class="fa-solid fa-ban" aria-hidden="true"></i> Batalkan Semua dari Telegram</button>
+              </div>
+              <div class="alert-rose">
+                <i class="fa-solid fa-circle-exclamation" style="margin-top:2px;" aria-hidden="true"></i>
+                <div><strong>SCHEDULE_STUCK_IN_TELEGRAM:</strong> Pesan masih tertahan di jadwal Telegram lebih dari 15 menit setelah waktu kirim. Periksa pembatasan (@SpamBot) pada akun Rayyan.</div>
+              </div>
+              <div class="row-wrap" style="margin-top:12px;">
+                <button class="btn btn-secondary btn-sm"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Periksa Ulang Telegram</button>
+                <button class="btn btn-danger-soft btn-sm"><i class="fa-solid fa-trash" aria-hidden="true"></i> Batalkan dari Telegram</button>
+                <button class="btn btn-soft btn-sm"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Coba Ulang Target Gagal</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 8. LOGIN PREVIEW -->
+        <section class="page-view" id="page-login">
+          <div class="login-stage">
+            <div class="login-box">
+              <div class="row-wrap" style="margin-bottom:18px;">
+                <div class="brand-mark"><i class="fa-brands fa-telegram" aria-hidden="true"></i></div>
+                <div>
+                  <div style="font-size:17px;font-weight:800;">Rajahemat Forward Promo</div>
+                  <div style="font-size:12px;color:var(--text-muted);">Akses Privat Pemilik · Zona Waktu WIB</div>
+                </div>
+              </div>
+              <div class="stack" style="gap:14px;">
+                <div>
+                  <label class="field-label"><i class="fa-regular fa-envelope" aria-hidden="true"></i> Email Pemilik</label>
+                  <input class="input" type="email" value="owner@rajahemat.id">
+                </div>
+                <div>
+                  <label class="field-label"><i class="fa-solid fa-lock" aria-hidden="true"></i> Kata Sandi</label>
+                  <input class="input" type="password" value="••••••••••••">
+                </div>
+                <button class="btn btn-primary" style="width:100%;padding:10px 14px;" data-jump="accounts">
+                  <i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i> Masuk ke Dashboard
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    function showPage(id) {
+      document.querySelectorAll('.page-view').forEach(el => el.classList.remove('active'));
+      document.querySelectorAll('.nav-item').forEach(btn => btn.classList.toggle('active', btn.dataset.page === id));
+      const target = document.getElementById('page-' + id);
+      if (target) target.classList.add('active');
+    }
+    document.querySelectorAll('[data-page]').forEach(btn => btn.addEventListener('click', () => showPage(btn.dataset.page)));
+    document.querySelectorAll('[data-jump]').forEach(btn => btn.addEventListener('click', () => showPage(btn.dataset.jump)));
+  </script>
+</body>
+</html>

@@ -1,9 +1,53 @@
 @import 'tailwindcss';
+@import '@fortawesome/fontawesome-free/css/all.min.css';
 
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
 @theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+    --font-sans: 'DM Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+    body {
+        background-color: #F2F5FA;
+        color: #0F172A;
+        -webkit-font-smoothing: antialiased;
+    }
+
+    [x-cloak] {
+        display: none !important;
+    }
+}
+
+@layer components {
+    .studio-card {
+        @apply bg-white border border-[#DCE4F0] rounded-2xl shadow-xs overflow-hidden;
+    }
+    .studio-card-head {
+        @apply bg-[#F8FAFD] border-b border-[#DCE4F0] px-5 py-3.5 flex flex-wrap items-center justify-between gap-2;
+    }
+    .studio-card-title {
+        @apply text-sm font-bold text-slate-900 inline-flex items-center gap-2;
+    }
+    .studio-card-body {
+        @apply p-5;
+    }
+    .studio-input {
+        @apply w-full rounded-xl border border-[#C3D0E2] bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-sky-600 focus:ring-3 focus:ring-sky-500/15 transition;
+    }
+    .studio-btn-primary {
+        @apply inline-flex items-center justify-center gap-2 rounded-full bg-sky-600 hover:bg-sky-700 disabled:opacity-45 text-white text-xs sm:text-sm font-semibold px-4 py-2 transition cursor-pointer disabled:cursor-not-allowed;
+    }
+    .studio-btn-teal {
+        @apply inline-flex items-center justify-center gap-2 rounded-full bg-teal-600 hover:bg-teal-700 disabled:opacity-45 text-white text-xs sm:text-sm font-semibold px-4 py-2 transition cursor-pointer disabled:cursor-not-allowed;
+    }
+    .studio-btn-outline {
+        @apply inline-flex items-center justify-center gap-2 rounded-full bg-white hover:bg-[#F8FAFD] disabled:opacity-45 text-slate-700 border border-[#C3D0E2] text-xs font-semibold px-3.5 py-1.5 transition cursor-pointer disabled:cursor-not-allowed;
+    }
+    .studio-btn-danger {
+        @apply inline-flex items-center justify-center gap-2 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold px-3.5 py-1.5 transition cursor-pointer;
+    }
 }
