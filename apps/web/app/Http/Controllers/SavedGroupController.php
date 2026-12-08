@@ -14,6 +14,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class SavedGroupController extends Controller
@@ -35,6 +36,16 @@ class SavedGroupController extends Controller
     {
         $search = trim((string) $request->query('q', ''));
         $tagId = $request->query('tag');
+        $media = (string) $request->query('media', '');
+        if (! in_array($media, ['supported', 'restricted', 'unknown'], true)) {
+            $media = '';
+        }
+
+        $allAccountGroups = $account->savedGroups()->get(['id', 'can_send_photos']);
+        $totalAccountGroups = $allAccountGroups->count();
+        $mediaSupportedCount = $allAccountGroups->filter(static fn (SavedGroup $g): bool => $g->can_send_photos === true)->count();
+        $mediaRestrictedCount = $allAccountGroups->filter(static fn (SavedGroup $g): bool => $g->can_send_photos === false)->count();
+        $mediaUnknownCount = $allAccountGroups->filter(static fn (SavedGroup $g): bool => $g->can_send_photos === null)->count();
 
         $groupsQuery = $account->savedGroups()
             ->with('tags')
@@ -57,6 +68,14 @@ class SavedGroupController extends Controller
                 ->where('tags.id', (int) $tagId));
         }
 
+        if ($media === 'supported') {
+            $groupsQuery->where('can_send_photos', true);
+        } elseif ($media === 'restricted') {
+            $groupsQuery->where('can_send_photos', false);
+        } elseif ($media === 'unknown') {
+            $groupsQuery->whereNull('can_send_photos');
+        }
+
         $groups = $groupsQuery->get();
         $copyableLinks = $groups
             ->pluck('chat_link')
@@ -77,6 +96,11 @@ class SavedGroupController extends Controller
             'tags' => $account->tags()->orderBy('name')->get(),
             'search' => $search,
             'selectedTagId' => $tagId,
+            'selectedMedia' => $media,
+            'totalAccountGroups' => $totalAccountGroups,
+            'mediaSupportedCount' => $mediaSupportedCount,
+            'mediaRestrictedCount' => $mediaRestrictedCount,
+            'mediaUnknownCount' => $mediaUnknownCount,
         ]);
     }
 
@@ -158,6 +182,7 @@ class SavedGroupController extends Controller
             'topic_title' => ['nullable', 'string', 'max:255'],
             'chat_link' => ['nullable', 'string', 'max:255'],
             'is_forum' => ['sometimes', 'boolean'],
+            'can_send_photos' => ['nullable', 'boolean'],
             'posting_rules_note' => ['nullable', 'string', 'max:1000'],
             'tag_ids' => ['sometimes', 'array'],
             'tag_ids.*' => ['integer'],
@@ -186,6 +211,9 @@ class SavedGroupController extends Controller
             ]);
         }
 
+        $hasCanSendPhotos = array_key_exists('can_send_photos', $data) && $data['can_send_photos'] !== null;
+        $now = now()->utc();
+
         try {
             $group = SavedGroup::create([
                 'telegram_account_id' => $account->id,
@@ -197,9 +225,11 @@ class SavedGroupController extends Controller
                     : null,
                 'chat_link' => $chatLink,
                 'is_forum' => (bool) ($data['is_forum'] ?? false),
+                'can_send_photos' => $hasCanSendPhotos ? (bool) $data['can_send_photos'] : null,
+                'media_checked_at' => $hasCanSendPhotos ? $now : null,
                 'is_active' => true,
                 'posting_rules_note' => isset($data['posting_rules_note']) ? trim((string) $data['posting_rules_note']) : null,
-                'last_synced_at' => now()->utc(),
+                'last_synced_at' => $now,
             ]);
         } catch (UniqueConstraintViolationException|QueryException) {
             return back()->withInput()->withErrors([
@@ -210,6 +240,172 @@ class SavedGroupController extends Controller
         $this->syncOwnedTags($account, $group, (array) ($data['tag_ids'] ?? []));
 
         return redirect()->route('groups.index', $account)->with('status', "Grup {$group->chat_title} berhasil disimpan.");
+    }
+
+    public function storeBulk(Request $request, TelegramAccount $account): RedirectResponse
+    {
+        if (! $request->has('groups') && $request->filled('groups_json')) {
+            $decoded = json_decode((string) $request->input('groups_json'), true);
+            if (! is_array($decoded)) {
+                throw ValidationException::withMessages([
+                    'groups' => 'Daftar grup terpilih tidak valid. Muat ulang grup lalu pilih kembali.',
+                ]);
+            }
+            $request->merge(['groups' => $decoded]);
+        }
+
+        $data = $request->validate([
+            'groups' => ['required', 'array', 'min:1', 'max:200'],
+            'groups.*.chat_id' => ['required', 'integer'],
+            'groups.*.chat_title' => ['required', 'string', 'max:255'],
+            'groups.*.chat_link' => ['nullable', 'string', 'max:255'],
+            'groups.*.is_forum' => ['sometimes', 'boolean'],
+            'groups.*.can_send_photos' => ['nullable', 'boolean'],
+            'posting_rules_note' => ['nullable', 'string', 'max:1000'],
+            'tag_ids' => ['sometimes', 'array'],
+            'tag_ids.*' => ['integer'],
+        ]);
+
+        $existingChatIds = $account->savedGroups()
+            ->whereNull('topic_id')
+            ->pluck('chat_id')
+            ->map(static fn ($id): int => (int) $id)
+            ->all();
+        $existingLookup = array_flip($existingChatIds);
+
+        $validTagIds = [];
+        if (! empty($data['tag_ids'])) {
+            $validTagIds = Tag::query()
+                ->where('telegram_account_id', $account->id)
+                ->whereIn('id', array_map('intval', (array) $data['tag_ids']))
+                ->pluck('id')
+                ->all();
+        }
+
+        $note = isset($data['posting_rules_note']) && trim((string) $data['posting_rules_note']) !== ''
+            ? trim((string) $data['posting_rules_note'])
+            : null;
+        $now = now()->utc();
+        $created = 0;
+        $skipped = 0;
+
+        foreach ($data['groups'] as $item) {
+            $chatId = (int) $item['chat_id'];
+            if (isset($existingLookup[$chatId])) {
+                $skipped++;
+
+                continue;
+            }
+            $existingLookup[$chatId] = true;
+
+            $chatLink = isset($item['chat_link']) && trim((string) $item['chat_link']) !== ''
+                ? trim((string) $item['chat_link'])
+                : $this->findSavedJoinLink($chatId);
+
+            $hasCanSendPhotos = array_key_exists('can_send_photos', $item) && $item['can_send_photos'] !== null;
+
+            try {
+                $group = SavedGroup::create([
+                    'telegram_account_id' => $account->id,
+                    'chat_id' => $chatId,
+                    'topic_id' => null,
+                    'chat_title' => trim((string) $item['chat_title']),
+                    'topic_title' => null,
+                    'chat_link' => $chatLink,
+                    'is_forum' => (bool) ($item['is_forum'] ?? false),
+                    'can_send_photos' => $hasCanSendPhotos ? (bool) $item['can_send_photos'] : null,
+                    'media_checked_at' => $hasCanSendPhotos ? $now : null,
+                    'is_active' => true,
+                    'posting_rules_note' => $note,
+                    'last_synced_at' => $now,
+                ]);
+            } catch (UniqueConstraintViolationException|QueryException) {
+                $skipped++;
+
+                continue;
+            }
+
+            if ($validTagIds !== []) {
+                $group->tags()->sync($validTagIds);
+            }
+
+            $created++;
+        }
+
+        if ($created === 0) {
+            return redirect()->route('groups.index', $account)
+                ->with('status', 'Semua grup yang dipilih sudah tersimpan sebelumnya.');
+        }
+
+        $msg = "{$created} grup berhasil disimpan.";
+        if ($skipped > 0) {
+            $msg .= " ({$skipped} grup dilewati karena sudah tersimpan.)";
+        }
+
+        return redirect()->route('groups.index', $account)->with('status', $msg);
+    }
+
+    public function checkMediaSupport(TelegramAccount $account): RedirectResponse
+    {
+        if ($account->auth_status !== 'ready') {
+            return redirect()->route('groups.index', $account)
+                ->withErrors(['check_media' => 'Akun belum terhubung (status bukan Siap).']);
+        }
+
+        $savedGroups = $account->savedGroups()->get();
+        if ($savedGroups->isEmpty()) {
+            return redirect()->route('groups.index', $account)
+                ->with('status', 'Belum ada grup tersimpan untuk dicek.');
+        }
+
+        $uniqueChatIds = $savedGroups
+            ->pluck('chat_id')
+            ->map(static fn ($id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        $permissions = [];
+        try {
+            foreach (array_chunk($uniqueChatIds, 200) as $chunk) {
+                $chunkResult = $this->tdlib->checkChatPermissions($account->id, $chunk);
+                foreach ($chunkResult as $cid => $allowed) {
+                    $permissions[(int) $cid] = $allowed;
+                }
+            }
+        } catch (TdlibServiceException $e) {
+            return redirect()->route('groups.index', $account)
+                ->withErrors(['check_media' => $e->getMessage()]);
+        }
+
+        $now = now()->utc();
+        $supported = 0;
+        $restricted = 0;
+        $failed = 0;
+
+        foreach ($savedGroups as $group) {
+            $allowed = $permissions[(int) $group->chat_id] ?? null;
+            if (is_bool($allowed)) {
+                $group->update([
+                    'can_send_photos' => $allowed,
+                    'media_checked_at' => $now,
+                ]);
+                if ($allowed) {
+                    $supported++;
+                } else {
+                    $restricted++;
+                }
+            } else {
+                $failed++;
+            }
+        }
+
+        $msg = "Pengecekan support media foto selesai: {$supported} grup support foto, {$restricted} grup membatasi foto.";
+        if ($failed > 0) {
+            $msg .= " ({$failed} grup gagal dicek karena tidak dapat diakses TDLib.)";
+        }
+
+        return redirect()->route('groups.index', $account)->with('status', $msg);
     }
 
     public function update(Request $request, TelegramAccount $account, SavedGroup $savedGroup): RedirectResponse

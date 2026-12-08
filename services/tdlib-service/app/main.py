@@ -23,6 +23,8 @@ from app.schemas import (
     AuthStateResponse,
     CancelScheduledRequest,
     CancelScheduledResponse,
+    CheckChatPermissionsRequest,
+    CheckChatPermissionsResponse,
     ChatsResponse,
     ChatSummary,
     CodeRequest,
@@ -276,6 +278,30 @@ def create_app(
         except Exception as exc:
             raise _handle_manager_error(exc) from exc
 
+    def _evaluate_can_send_photos(
+        chat: dict[str, Any], member_status: dict[str, Any] | None
+    ) -> bool:
+        perms = chat.get("permissions") or {}
+        default_allowed = bool(
+            perms.get("can_send_photos", perms.get("can_send_media_messages", True))
+        )
+        status_type = (member_status or {}).get("@type", "")
+        if status_type in ("chatMemberStatusCreator", "chatMemberStatusAdministrator"):
+            return True
+        if status_type in ("chatMemberStatusLeft", "chatMemberStatusBanned"):
+            return False
+        if status_type == "chatMemberStatusRestricted":
+            if not bool((member_status or {}).get("is_member", True)):
+                return False
+            r_perms = (member_status or {}).get("permissions") or {}
+            return bool(
+                r_perms.get(
+                    "can_send_photos",
+                    r_perms.get("can_send_media_messages", default_allowed),
+                )
+            )
+        return default_allowed
+
     @app.get(
         "/accounts/{account_id}/chats",
         response_model=ChatsResponse,
@@ -314,9 +340,22 @@ def create_app(
                 ctype = ctype_obj.get("@type", "")
 
                 chat_link: str | None = None
+                member_status: dict[str, Any] | None = None
                 if ctype == "chatTypeBasicGroup":
                     is_forum = False
                     chat_kind = "basic_group"
+                    if ctype_obj.get("basic_group_id"):
+                        try:
+                            bg = await manager.send_request(
+                                account_id,
+                                {
+                                    "@type": "getBasicGroup",
+                                    "basic_group_id": int(ctype_obj["basic_group_id"]),
+                                },
+                            )
+                            member_status = bg.get("status")
+                        except TdLibRequestError:
+                            member_status = None
                 elif ctype == "chatTypeSupergroup":
                     if ctype_obj.get("is_channel", False):
                         continue
@@ -331,6 +370,7 @@ def create_app(
                         continue
                     is_forum = bool(sg.get("is_forum", False))
                     chat_kind = "supergroup"
+                    member_status = sg.get("status")
                     usernames = sg.get("usernames") or {}
                     active_names = usernames.get("active_usernames") or []
                     uname = (
@@ -343,10 +383,7 @@ def create_app(
                 else:
                     continue
 
-                perms = chat.get("permissions") or {}
-                can_send_photos = bool(
-                    perms.get("can_send_photos", perms.get("can_send_media_messages", True))
-                )
+                can_send_photos = _evaluate_can_send_photos(chat, member_status)
                 results.append(
                     ChatSummary(
                         chat_id=int(chat["id"]),
@@ -361,6 +398,69 @@ def create_app(
             return ChatsResponse(chats=results)
         except Exception as exc:
             raise _handle_manager_error(exc) from exc
+
+    @app.post(
+        "/accounts/{account_id}/chats/check-permissions",
+        response_model=CheckChatPermissionsResponse,
+        dependencies=[Depends(require_internal_token)],
+    )
+    async def check_chat_permissions(
+        account_id: UUID, body: CheckChatPermissionsRequest
+    ) -> CheckChatPermissionsResponse:
+        session = manager.get_session(account_id)
+        if session is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Account is not connected",
+            )
+        if session.auth_status != "ready":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Account is not ready (status: {session.auth_status})",
+            )
+
+        permissions: dict[str, bool | None] = {}
+        seen: set[int] = set()
+        for raw_cid in body.chat_ids:
+            cid = int(raw_cid)
+            if cid in seen:
+                continue
+            seen.add(cid)
+            can_send: bool | None = None
+            try:
+                chat = await manager.send_request(account_id, {"@type": "getChat", "chat_id": cid})
+                ctype_obj = chat.get("type") or {}
+                ctype = ctype_obj.get("@type", "")
+                member_status: dict[str, Any] | None = None
+
+                if ctype == "chatTypeSupergroup" and ctype_obj.get("supergroup_id"):
+                    sg = await manager.send_request(
+                        account_id,
+                        {
+                            "@type": "getSupergroup",
+                            "supergroup_id": int(ctype_obj["supergroup_id"]),
+                        },
+                    )
+                    member_status = sg.get("status")
+                elif ctype == "chatTypeBasicGroup" and ctype_obj.get("basic_group_id"):
+                    try:
+                        bg = await manager.send_request(
+                            account_id,
+                            {
+                                "@type": "getBasicGroup",
+                                "basic_group_id": int(ctype_obj["basic_group_id"]),
+                            },
+                        )
+                        member_status = bg.get("status")
+                    except TdLibRequestError:
+                        member_status = None
+
+                can_send = _evaluate_can_send_photos(chat, member_status)
+            except TdLibRequestError:
+                can_send = None
+            permissions[str(cid)] = can_send
+
+        return CheckChatPermissionsResponse(permissions=permissions)
 
     @app.post(
         "/accounts/{account_id}/chats/resolve-links",

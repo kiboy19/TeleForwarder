@@ -57,6 +57,14 @@ class ResolveChatLinksResponse(BaseModel):
     links: dict[str, str | None]
 
 
+class CheckChatPermissionsRequest(BaseModel):
+    chat_ids: list[int] = Field(min_length=1, max_length=200)
+
+
+class CheckChatPermissionsResponse(BaseModel):
+    permissions: dict[str, bool | None]
+
+
 class ForumTopicSummary(BaseModel):
     topic_id: int
     title: str

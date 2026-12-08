@@ -15,6 +15,7 @@
                 'topic_id' => $g->topic_id,
                 'chat_title' => $g->chat_title,
                 'topic_title' => $g->topic_title,
+                'can_send_photos' => $g->can_send_photos,
                 'posting_rules_note' => $g->posting_rules_note,
                 'tag_ids' => $g->tags->pluck('id')->all(),
             ])->all(),
@@ -64,6 +65,7 @@
             selectedGroupIds: @js($initialSelectedGroupIds),
             selectedTagIds: [],
             excludedGroupIds: [],
+            groupMediaFilter: 'all',
             mode: @js(old('mode', 'immediate')),
             defaultWibSchedule: @js($defaultWibSchedule),
             scheduledTimes: @js($initialScheduledTimes),
@@ -73,8 +75,21 @@
             get activeAccount() {
                 return this.accounts.find(a => a.id === this.selectedAccountId) || null;
             },
-            get allGroupsSelected() {
+            get filteredAccountGroups() {
                 const groups = this.activeAccount?.groups || [];
+                if (this.groupMediaFilter === 'supported') {
+                    return groups.filter(g => g.can_send_photos === true);
+                }
+                return groups;
+            },
+            get photoSupportedGroupsCount() {
+                return (this.activeAccount?.groups || []).filter(g => g.can_send_photos === true).length;
+            },
+            get selectedRestrictedTargetsCount() {
+                return this.deduplicatedTargets.filter(g => g.can_send_photos === false).length;
+            },
+            get allGroupsSelected() {
+                const groups = this.filteredAccountGroups;
                 return groups.length > 0 && groups.every(g => this.selectedGroupIds.includes(g.id) && !this.excludedGroupIds.includes(g.id));
             },
             get deduplicatedTargets() {
@@ -157,6 +172,7 @@
                 this.selectedGroupIds = [];
                 this.selectedTagIds = [];
                 this.excludedGroupIds = [];
+                this.groupMediaFilter = 'all';
                 this.showConfirm = false;
                 this.loadMessages();
             },
@@ -195,15 +211,24 @@
                 this.toggleItem(this.selectedGroupIds, id);
             },
             toggleSelectAllGroups() {
-                const groups = this.activeAccount?.groups || [];
+                const groups = this.filteredAccountGroups;
+                const ids = groups.map(g => g.id);
                 if (this.allGroupsSelected) {
-                    this.selectedGroupIds = [];
+                    this.selectedGroupIds = this.selectedGroupIds.filter(id => !ids.includes(id));
                     this.selectedTagIds = [];
                     this.excludedGroupIds = [];
                 } else {
-                    this.selectedGroupIds = groups.map(g => g.id);
-                    this.excludedGroupIds = [];
+                    this.selectedGroupIds = Array.from(new Set([...this.selectedGroupIds, ...ids]));
+                    this.excludedGroupIds = this.excludedGroupIds.filter(id => !ids.includes(id));
                 }
+            },
+            selectPhotoSupportedGroups() {
+                const supportedIds = (this.activeAccount?.groups || [])
+                    .filter(g => g.can_send_photos === true)
+                    .map(g => g.id);
+                this.selectedTagIds = [];
+                this.selectedGroupIds = supportedIds;
+                this.excludedGroupIds = [];
             },
             clearAllTargets() {
                 this.selectedGroupIds = [];
@@ -345,30 +370,57 @@
                                 </template>
                             </div>
 
-                            <div class="flex items-center justify-between gap-2 mt-4 mb-2">
+                            <div class="flex flex-wrap items-center justify-between gap-2 mt-4 mb-2">
                                 <div class="text-xs font-bold text-slate-700">Atau Pilih Grup Individual</div>
-                                <label x-show="(activeAccount?.groups || []).length > 0"
-                                       class="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:text-sky-800 cursor-pointer select-none">
-                                    <input type="checkbox"
-                                           :checked="allGroupsSelected"
-                                           @change="toggleSelectAllGroups()"
-                                           class="rounded border-[#C3D0E2] text-sky-600 focus:ring-sky-500">
-                                    <span>Pilih Semua (<span x-text="(activeAccount?.groups || []).length"></span>)</span>
-                                </label>
+                                <div class="flex flex-wrap items-center gap-2.5">
+                                    <button type="button"
+                                            x-show="(activeAccount?.groups || []).length > 0"
+                                            @click="groupMediaFilter = groupMediaFilter === 'supported' ? 'all' : 'supported'"
+                                            :class="groupMediaFilter === 'supported' ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-teal-800 border-teal-200 hover:bg-teal-50'"
+                                            class="px-2.5 py-0.5 rounded-full border text-[11px] font-semibold cursor-pointer transition">
+                                        <i class="fa-regular fa-image mr-0.5" aria-hidden="true"></i>
+                                        Filter Foto (<span x-text="photoSupportedGroupsCount"></span>)
+                                    </button>
+                                    <button type="button"
+                                            x-show="photoSupportedGroupsCount > 0"
+                                            @click="selectPhotoSupportedGroups()"
+                                            class="text-[11px] font-semibold text-teal-700 hover:text-teal-900 cursor-pointer">
+                                        Pilih Support Foto
+                                    </button>
+                                    <label x-show="filteredAccountGroups.length > 0"
+                                           class="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:text-sky-800 cursor-pointer select-none">
+                                        <input type="checkbox"
+                                               :checked="allGroupsSelected"
+                                               @change="toggleSelectAllGroups()"
+                                               class="rounded border-[#C3D0E2] text-sky-600 focus:ring-sky-500">
+                                        <span>Pilih Semua (<span x-text="filteredAccountGroups.length"></span>)</span>
+                                    </label>
+                                </div>
                             </div>
                             <div class="max-h-56 overflow-y-auto space-y-1 border border-[#DCE4F0] rounded-xl p-2 bg-[#F8FAFD]">
-                                <template x-for="g in (activeAccount?.groups || [])" :key="g.id">
+                                <template x-for="g in filteredAccountGroups" :key="g.id">
                                     <label class="flex items-start gap-2 text-xs p-2 rounded-lg bg-white border border-transparent hover:border-sky-200 cursor-pointer transition">
                                         <input type="checkbox" :checked="selectedGroupIds.includes(g.id) && !excludedGroupIds.includes(g.id)" @change="toggleGroup(g.id)"
                                                class="mt-0.5 rounded border-[#C3D0E2] text-sky-600 focus:ring-sky-500">
-                                        <div>
-                                            <div class="font-semibold text-slate-800" x-text="g.chat_title + (g.topic_title ? ' / ' + g.topic_title : '')"></div>
+                                        <div class="min-w-0 flex-1">
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <span class="font-semibold text-slate-800" x-text="g.chat_title + (g.topic_title ? ' / ' + g.topic_title : '')"></span>
+                                                <span x-show="g.can_send_photos === true" class="px-1.5 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[10px] font-semibold">
+                                                    <i class="fa-regular fa-image" aria-hidden="true"></i> Foto
+                                                </span>
+                                                <span x-show="g.can_send_photos === false" class="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-semibold">
+                                                    <i class="fa-solid fa-ban" aria-hidden="true"></i> Foto Dibatasi
+                                                </span>
+                                                <span x-show="g.can_send_photos === null || g.can_send_photos === undefined" class="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-medium">
+                                                    Belum Dicek
+                                                </span>
+                                            </div>
                                             <div x-show="g.posting_rules_note" class="text-[11px] text-amber-700" x-text="g.posting_rules_note"></div>
                                         </div>
                                     </label>
                                 </template>
-                                <div x-show="(activeAccount?.groups || []).length === 0" class="p-4 text-center text-xs text-slate-400">
-                                    Belum ada grup aktif tersimpan untuk akun ini.
+                                <div x-show="filteredAccountGroups.length === 0" class="p-4 text-center text-xs text-slate-400">
+                                    Tidak ada grup aktif yang cocok untuk filter ini.
                                 </div>
                             </div>
                         </div>
@@ -386,6 +438,11 @@
                                         </button>
                                         <span class="px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-800 text-xs font-semibold" x-text="deduplicatedTargets.length + ' grup'"></span>
                                     </div>
+                                </div>
+                                <div x-show="selectedRestrictedTargetsCount > 0" x-cloak
+                                     class="mb-2 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] text-amber-800 flex items-start gap-1.5">
+                                    <i class="fa-solid fa-triangle-exclamation text-amber-600 mt-0.5 shrink-0" aria-hidden="true"></i>
+                                    <span x-text="'Ada ' + selectedRestrictedTargetsCount + ' grup tujuan berstatus Foto Dibatasi. Pengiriman gambar ke grup tersebut kemungkinan ditolak Telegram.'"></span>
                                 </div>
                                 <div class="max-h-40 overflow-y-auto space-y-1.5">
                                     <template x-for="t in deduplicatedTargets" :key="t.id">

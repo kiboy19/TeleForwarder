@@ -17,6 +17,8 @@ class SavedGroup extends Model
         'topic_title',
         'chat_link',
         'is_forum',
+        'can_send_photos',
+        'media_checked_at',
         'is_active',
         'posting_rules_note',
         'last_synced_at',
@@ -28,6 +30,8 @@ class SavedGroup extends Model
             'chat_id' => 'integer',
             'topic_id' => 'integer',
             'is_forum' => 'boolean',
+            'can_send_photos' => 'boolean',
+            'media_checked_at' => 'immutable_datetime',
             'is_active' => 'boolean',
             'last_synced_at' => 'immutable_datetime',
         ];

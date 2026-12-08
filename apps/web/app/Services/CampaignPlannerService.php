@@ -77,6 +77,7 @@ class CampaignPlannerService
                     'account_label' => $account->label,
                     'saved_group_id' => (int) $group->id,
                     'posting_rules_note' => $group->posting_rules_note,
+                    'can_send_photos' => $group->can_send_photos,
                 ];
                 $buckets[$key]['shared_count'] = count($buckets[$key]['members']);
             }

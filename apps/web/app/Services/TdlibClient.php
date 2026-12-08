@@ -269,4 +269,25 @@ class TdlibClient
 
         return $out;
     }
+
+    /**
+     * @param  array<int, int>  $chatIds
+     * @return array<int, bool|null>
+     */
+    public function checkChatPermissions(string $accountId, array $chatIds): array
+    {
+        $timeout = max(50, (int) config('rajahemat.tdlib_timeout_seconds', 20));
+        $res = $this->parseJson(
+            $this->send(fn () => $this->http()->timeout($timeout)->post("/accounts/{$accountId}/chats/check-permissions", [
+                'chat_ids' => array_values(array_map('intval', $chatIds)),
+            ]))
+        );
+
+        $out = [];
+        foreach ((array) ($res['permissions'] ?? []) as $cid => $allowed) {
+            $out[(int) $cid] = is_bool($allowed) ? $allowed : null;
+        }
+
+        return $out;
+    }
 }

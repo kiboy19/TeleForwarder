@@ -40,6 +40,8 @@ class FakeTdBackend:
         self.public_chats: dict[str, dict[str, Any]] = {}
         self.supergroup_usernames: dict[int, str] = {}
         self.supergroup_invite_links: dict[int, str] = {}
+        self.supergroup_statuses: dict[int, dict[str, Any]] = {}
+        self.basic_group_statuses: dict[int, dict[str, Any]] = {}
         self.extra_chats: dict[int, dict[str, Any]] = {}
 
     def create_client_id(self) -> int:
@@ -320,7 +322,7 @@ class FakeTdBackend:
                 "id": sg_id,
                 "is_forum": sg_id == 1987654321,
                 "is_channel": sg_id == 2222222222,
-                "status": {"@type": "chatMemberStatusMember"},
+                "status": self.supergroup_statuses.get(sg_id, {"@type": "chatMemberStatusMember"}),
             }
             if sg_id in self.supergroup_usernames:
                 uname = self.supergroup_usernames[sg_id]
@@ -329,6 +331,19 @@ class FakeTdBackend:
                     "active_usernames": [uname],
                 }
             self._reply(client_id, extra, sg_payload)
+            return
+
+        if qtype == "getBasicGroup":
+            bg_id = int(query["basic_group_id"])
+            self._reply(
+                client_id,
+                extra,
+                {
+                    "@type": "basicGroup",
+                    "id": bg_id,
+                    "status": self.basic_group_statuses.get(bg_id, {"@type": "chatMemberStatusMember"}),
+                },
+            )
             return
 
         if qtype == "getSupergroupFullInfo":

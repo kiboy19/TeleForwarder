@@ -85,17 +85,31 @@
                 return this.sharedGroups
                     .map(g => {
                         const activeMembers = g.members.filter(m => this.selectedAccountIds.includes(m.account_id));
-                        return { ...g, activeMembers };
+                        const hasRestricted = activeMembers.some(m => m.can_send_photos === false);
+                        const allSupported = activeMembers.length > 0 && activeMembers.every(m => m.can_send_photos === true);
+                        const hasSupported = activeMembers.some(m => m.can_send_photos === true);
+                        const photoStatus = hasRestricted
+                            ? 'restricted'
+                            : (allSupported ? 'supported' : (hasSupported ? 'partial' : 'unknown'));
+                        return { ...g, activeMembers, photoStatus };
                     })
                     .filter(g => g.activeMembers.length > 0);
             },
             get sharedOnlyCount() {
                 return this.availableGroups.filter(g => g.activeMembers.length >= 2).length;
             },
+            get photoSupportedCount() {
+                return this.availableGroups.filter(g => g.photoStatus === 'supported').length;
+            },
+            get selectedRestrictedGroupsCount() {
+                const selectedSet = new Set(this.effectiveSelectedGroupKeys);
+                return this.availableGroups.filter(g => selectedSet.has(g.group_key) && g.photoStatus === 'restricted').length;
+            },
             get filteredGroups() {
                 const q = this.groupSearch.trim().toLowerCase();
                 return this.availableGroups.filter(g => {
                     if (this.groupFilter === 'shared' && g.activeMembers.length < 2) return false;
+                    if (this.groupFilter === 'photo_ok' && g.photoStatus !== 'supported') return false;
                     if (q !== '') {
                         const title = (g.chat_title + ' ' + (g.topic_title || '')).toLowerCase();
                         if (!title.includes(q)) return false;
@@ -464,6 +478,12 @@
                                         class="px-3 py-1 rounded-full border text-xs font-semibold cursor-pointer transition">
                                     Grup Bersama ≥2 Akun (<span x-text="sharedOnlyCount"></span>)
                                 </button>
+                                <button type="button" @click="groupFilter = 'photo_ok'"
+                                        :class="groupFilter === 'photo_ok' ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-teal-800 border-teal-200'"
+                                        class="px-3 py-1 rounded-full border text-xs font-semibold cursor-pointer transition">
+                                    <i class="fa-regular fa-image mr-0.5" aria-hidden="true"></i>
+                                    Support Foto (<span x-text="photoSupportedCount"></span>)
+                                </button>
                                 <input type="text" x-model="groupSearch" placeholder="Cari nama grup / topik..."
                                        class="studio-input py-1 text-xs w-48">
                             </div>
@@ -481,16 +501,34 @@
                             </div>
                         </div>
 
+                        <div x-show="selectedRestrictedGroupsCount > 0" x-cloak
+                             class="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800 flex items-start gap-2">
+                            <i class="fa-solid fa-triangle-exclamation text-amber-600 mt-0.5 shrink-0" aria-hidden="true"></i>
+                            <span x-text="'Ada ' + selectedRestrictedGroupsCount + ' grup terpilih yang terdeteksi Foto Dibatasi pada salah satu akun. Pengiriman foto ke grup tersebut berpotensi ditolak Telegram.'"></span>
+                        </div>
+
                         <div class="max-h-80 overflow-y-auto divide-y divide-[#DCE4F0] border border-[#DCE4F0] rounded-xl">
                             <template x-for="g in filteredGroups" :key="g.group_key">
                                 <label class="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs hover:bg-[#F8FAFD] cursor-pointer transition">
-                                    <div class="flex items-center gap-2.5 min-w-0">
+                                    <div class="flex items-center gap-2 min-w-0">
                                         <input type="checkbox"
                                                :checked="selectedGroupKeys.includes(g.group_key)"
                                                @change="toggleGroupKey(g.group_key)"
                                                class="rounded border-[#C3D0E2] text-sky-600 focus:ring-sky-500 shrink-0">
                                         <span class="font-semibold text-slate-800 truncate"
                                               x-text="g.chat_title + (g.topic_title ? ' / ' + g.topic_title : '')"></span>
+                                        <span x-show="g.photoStatus === 'supported'"
+                                              class="px-1.5 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[10px] font-semibold shrink-0">
+                                            <i class="fa-regular fa-image" aria-hidden="true"></i> Foto
+                                        </span>
+                                        <span x-show="g.photoStatus === 'restricted'"
+                                              class="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-semibold shrink-0">
+                                            <i class="fa-solid fa-ban" aria-hidden="true"></i> Foto Dibatasi
+                                        </span>
+                                        <span x-show="g.photoStatus === 'unknown' || g.photoStatus === 'partial'"
+                                              class="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-medium shrink-0">
+                                            Belum Dicek
+                                        </span>
                                     </div>
                                     <div class="flex flex-wrap items-center gap-1">
                                         <template x-for="m in g.activeMembers" :key="g.group_key + '-' + m.account_id">

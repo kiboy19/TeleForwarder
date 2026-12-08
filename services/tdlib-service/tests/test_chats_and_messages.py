@@ -102,3 +102,86 @@ def test_list_chats_includes_public_chat_link_and_resolve_links_returns_public_o
     assert links["-1001987654321"] == "https://t.me/lpm_rajahemat_forum"
     assert links["-1003333333333"] == "https://t.me/+PrivateInvite999"
     assert links["-1004444444444"] is None
+
+
+def test_check_permissions_evaluates_group_default_admin_and_restricted_statuses(
+    api_client, ready_account_id, fake_backend
+):
+    headers = {"X-Internal-Token": "test-internal-token"}
+
+    # 1. Group disallows photos by default, normal member -> False
+    fake_backend.extra_chats[-1005111111111] = {
+        "@type": "chat",
+        "id": -1005111111111,
+        "title": "LPM Text Only",
+        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 5111111111, "is_channel": False},
+        "permissions": {"can_send_photos": False, "can_send_basic_messages": True},
+    }
+    fake_backend.supergroup_statuses[5111111111] = {"@type": "chatMemberStatusMember"}
+
+    # 2. Group disallows photos by default, but account is admin -> True
+    fake_backend.extra_chats[-1005222222222] = {
+        "@type": "chat",
+        "id": -1005222222222,
+        "title": "LPM Admin Override",
+        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 5222222222, "is_channel": False},
+        "permissions": {"can_send_photos": False, "can_send_basic_messages": True},
+    }
+    fake_backend.supergroup_statuses[5222222222] = {"@type": "chatMemberStatusAdministrator"}
+
+    # 3. Group allows photos by default, but account is individually restricted -> False
+    fake_backend.extra_chats[-1005333333333] = {
+        "@type": "chat",
+        "id": -1005333333333,
+        "title": "LPM User Restricted",
+        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 5333333333, "is_channel": False},
+        "permissions": {"can_send_photos": True, "can_send_basic_messages": True},
+    }
+    fake_backend.supergroup_statuses[5333333333] = {
+        "@type": "chatMemberStatusRestricted",
+        "is_member": True,
+        "permissions": {"can_send_photos": False, "can_send_basic_messages": True},
+    }
+
+    # 4. Basic group allowing photos -> True
+    fake_backend.extra_chats[-998877] = {
+        "@type": "chat",
+        "id": -998877,
+        "title": "Basic Group Photo OK",
+        "type": {"@type": "chatTypeBasicGroup", "basic_group_id": 998877},
+        "permissions": {"can_send_photos": True, "can_send_basic_messages": True},
+    }
+    fake_backend.basic_group_statuses[998877] = {"@type": "chatMemberStatusMember"}
+
+    # 5. Account was banned/left -> False
+    fake_backend.extra_chats[-1005444444444] = {
+        "@type": "chat",
+        "id": -1005444444444,
+        "title": "LPM Left",
+        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 5444444444, "is_channel": False},
+        "permissions": {"can_send_photos": True},
+    }
+    fake_backend.supergroup_statuses[5444444444] = {"@type": "chatMemberStatusLeft"}
+
+    res = api_client.post(
+        f"/accounts/{ready_account_id}/chats/check-permissions",
+        headers=headers,
+        json={
+            "chat_ids": [
+                -1001987654321,
+                -1005111111111,
+                -1005222222222,
+                -1005333333333,
+                -998877,
+                -1005444444444,
+            ]
+        },
+    )
+    assert res.status_code == 200
+    perms = res.json()["permissions"]
+    assert perms["-1001987654321"] is True
+    assert perms["-1005111111111"] is False
+    assert perms["-1005222222222"] is True
+    assert perms["-1005333333333"] is False
+    assert perms["-998877"] is True
+    assert perms["-1005444444444"] is False
