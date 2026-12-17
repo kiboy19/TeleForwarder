@@ -4,12 +4,12 @@ use Illuminate\Support\Facades\Schedule;
 
 Schedule::command('rajahemat:sync-tdlib-clients')
     ->everyMinute()
-    ->withoutOverlapping();
+    ->withoutOverlapping(5);
 
 Schedule::command('rajahemat:reconcile-targets')
-    ->everyTwoMinutes()
-    ->withoutOverlapping();
+    ->everyMinute()
+    ->withoutOverlapping(5);
 
 Schedule::command('rajahemat:prune-previews')
     ->hourly()
-    ->withoutOverlapping();
+    ->withoutOverlapping(30);

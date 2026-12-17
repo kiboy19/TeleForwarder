@@ -61,6 +61,10 @@ class DispatchReconciler
                 throw $e;
             }
 
+            // Stamp last_reconciled_at so repeatedly failing targets rotate to the back
+            // instead of starving freshly-due targets behind them.
+            $target->update(['last_reconciled_at' => now()->utc()]);
+
             return $target;
         }
 

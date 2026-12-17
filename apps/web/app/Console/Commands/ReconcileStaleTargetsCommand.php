@@ -49,8 +49,10 @@ class ReconcileStaleTargetsCommand extends Command
                 'COALESCE(dispatch_targets.scheduled_for_utc, dispatches.scheduled_for_utc) <= ?',
                 [$now->subSeconds(30)]
             )
-            ->orderByRaw('COALESCE(dispatch_targets.scheduled_for_utc, dispatches.scheduled_for_utc) ASC')
-            ->limit(50)
+            ->orderByRaw('CASE WHEN dispatch_targets.last_reconciled_at IS NULL THEN 0 ELSE 1 END ASC')
+            ->orderBy('dispatch_targets.last_reconciled_at')
+            ->orderByRaw('COALESCE(dispatch_targets.scheduled_for_utc, dispatches.scheduled_for_utc) DESC')
+            ->limit(100)
             ->get();
 
         $recoveredAccountIds = $stuckProcessing
@@ -60,8 +62,14 @@ class ReconcileStaleTargetsCommand extends Command
             ->values();
 
         $targets = $stuckProcessing->concat($dueScheduled)->unique('id');
+        $startedAt = microtime(true);
+        $checkedCount = 0;
         foreach ($targets as $target) {
+            if ($checkedCount > 0 && (microtime(true) - $startedAt) >= 45.0) {
+                break;
+            }
             $reconciler->reconcile($target, 50);
+            $checkedCount++;
         }
 
         foreach ($recoveredAccountIds as $accountId) {
@@ -110,7 +118,7 @@ class ReconcileStaleTargetsCommand extends Command
             }
         }
 
-        $this->info("Rekonsiliasi selesai: {$targets->count()} target pengiriman & {$stuckJoins->count()} item join diperiksa.");
+        $this->info("Rekonsiliasi selesai: {$checkedCount}/{$targets->count()} target pengiriman & {$stuckJoins->count()} item join diperiksa.");
 
         return self::SUCCESS;
     }

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\TdlibServiceException;
+use App\Jobs\ReconcileDispatchTargetJob;
 use App\Models\Dispatch;
 use App\Models\DispatchEvent;
 use App\Models\DispatchTarget;
@@ -15,7 +16,7 @@ class DispatchCancellationService
         private readonly DispatchReconciler $reconciler,
     ) {}
 
-    public function cancelTarget(DispatchTarget $target): DispatchTarget
+    public function cancelTarget(DispatchTarget $target, bool $deferReconcile = false): DispatchTarget
     {
         $target->loadMissing('dispatch.account');
 
@@ -102,6 +103,13 @@ class DispatchCancellationService
         }
 
         if ($res['already_missing'] ?? false) {
+            if ($deferReconcile) {
+                // In bulk cancel, offload slow getChatHistory scans to worker so web requests never 500 timeout.
+                ReconcileDispatchTargetJob::dispatch($target->id, 50);
+
+                return $target->refresh();
+            }
+
             // Race condition: scheduled message already left Telegram queue -> reconcile for proof!
             return $this->reconciler->reconcile($target, 50);
         }
@@ -116,11 +124,22 @@ class DispatchCancellationService
     }
 
     /**
-     * @return array{cancelled: int, already_sent: int, needs_check: int, errors: int}
+     * @return array{cancelled: int, already_sent: int, needs_check: int, reconciling: int, remaining: int, errors: int}
      */
-    public function cancelRemaining(Dispatch $dispatch): array
+    public function cancelRemaining(Dispatch $dispatch, float $timeBudgetSeconds = 20.0): array
     {
-        $summary = ['cancelled' => 0, 'already_sent' => 0, 'needs_check' => 0, 'errors' => 0];
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(90);
+        }
+
+        $summary = [
+            'cancelled' => 0,
+            'already_sent' => 0,
+            'needs_check' => 0,
+            'reconciling' => 0,
+            'remaining' => 0,
+            'errors' => 0,
+        ];
 
         $targets = $dispatch->targets()
             ->where(function ($q): void {
@@ -131,17 +150,32 @@ class DispatchCancellationService
                             ->whereNotNull('scheduled_message_id');
                     });
             })
+            ->orderBy('id')
             ->get();
 
+        $startedAt = microtime(true);
+        $processed = 0;
+        $total = $targets->count();
+
         foreach ($targets as $target) {
+            if ($processed > 0 && $timeBudgetSeconds > 0 && (microtime(true) - $startedAt) >= $timeBudgetSeconds) {
+                $summary['remaining'] = $total - $processed;
+                break;
+            }
+
+            $processed++;
+            $wasNeedsCheck = $target->status === 'needs_check';
+
             try {
-                $updated = $this->cancelTarget($target);
+                $updated = $this->cancelTarget($target, deferReconcile: true);
                 if ($updated->status === 'cancelled') {
                     $summary['cancelled']++;
                 } elseif ($updated->status === 'sent') {
                     $summary['already_sent']++;
-                } elseif ($updated->status === 'needs_check') {
+                } elseif ($updated->status === 'needs_check' && ! $wasNeedsCheck) {
                     $summary['needs_check']++;
+                } else {
+                    $summary['reconciling']++;
                 }
             } catch (TdlibServiceException) {
                 $summary['errors']++;
