@@ -141,5 +141,33 @@ async def test_connect_account_sends_initial_request_to_activate_real_tdlib_clie
         assert state.auth_status == "awaiting_phone"
         assert any(q.get("@type") == "getOption" for _, q in fake_backend.queries)
         assert any(q.get("@type") == "setTdlibParameters" for _, q in fake_backend.queries)
+        params = fake_backend.last_query("setTdlibParameters")
+        assert params["use_message_database"] is False
+        assert params["use_chat_info_database"] is True
+        assert params["use_file_database"] is True
+    finally:
+        manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_ready_session_enables_storage_optimizer_and_disables_message_database(
+    fake_backend, test_settings, webhook_recorder
+):
+    manager = ClientManager(fake_backend, test_settings, webhook_recorder.dispatcher)
+    manager.start()
+    try:
+        acc_id = uuid4()
+        await manager.connect_account(acc_id, "a2V5LXRlc3Q=")
+        await manager.submit_phone(acc_id, "+628123456789")
+        await manager.submit_code(acc_id, "12345")
+        state = await manager.submit_password(acc_id, "secret-pw")
+        assert state.auth_status == "ready"
+
+        params = fake_backend.last_query("setTdlibParameters")
+        assert params["use_message_database"] is False
+
+        opt = fake_backend.last_query("setOption")
+        assert opt["name"] == "use_storage_optimizer"
+        assert opt["value"] == {"@type": "optionValueBoolean", "value": True}
     finally:
         manager.stop()

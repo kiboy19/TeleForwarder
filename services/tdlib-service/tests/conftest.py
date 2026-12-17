@@ -193,6 +193,10 @@ class FakeTdBackend:
             self._reply(client_id, extra, {"@type": "ok"})
             return
 
+        if qtype == "setOption":
+            self._reply(client_id, extra, {"@type": "ok"})
+            return
+
         if qtype in ("close", "logOut"):
             self._reply(client_id, extra, {"@type": "ok"})
             self.push_update(

@@ -323,7 +323,9 @@ class ClientManager:
                         "database_encryption_key": key_b64,
                         "use_file_database": True,
                         "use_chat_info_database": True,
-                        "use_message_database": True,
+                        # Keep chat/user metadata cached without persisting gigabytes of
+                        # incoming public LPM group message history into db.sqlite.
+                        "use_message_database": False,
                         "use_secret_chats": False,
                         "api_id": self._settings.telegram_api_id,
                         "api_hash": self._settings.telegram_api_hash,
@@ -360,6 +362,20 @@ class ClientManager:
         # Fetch getMe BEFORE transitioning session.auth_status to "ready" so callers never observe
         # auth_status=="ready" with telegram_user_id=None.
         if new_status == "ready":
+            try:
+                await self._send_on_client(
+                    session.client_id,
+                    {
+                        "@type": "setOption",
+                        "name": "use_storage_optimizer",
+                        "value": {"@type": "optionValueBoolean", "value": True},
+                    },
+                )
+            except Exception as exc:
+                logger.warning(
+                    "failed to enable tdlib storage optimizer",
+                    extra={"context": {"account_id": session.account_id, "error": type(exc).__name__}},
+                )
             try:
                 me = await self._send_on_client(session.client_id, {"@type": "getMe"})
                 session.telegram_user_id = int(me["id"])
