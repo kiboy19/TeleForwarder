@@ -45,6 +45,8 @@ class FakeTdBackend:
         self.extra_chats: dict[int, dict[str, Any]] = {}
         self.unloaded_chat_ids: set[int] = set()
         self.missing_chat_ids: set[int] = set()
+        self.left_chat_ids: list[int] = []
+        self.leave_chat_errors: dict[int, tuple[int, str]] = {}
 
     def create_client_id(self) -> int:
         cid = self._next_client_id
@@ -624,6 +626,16 @@ class FakeTdBackend:
             cid = query["chat_id"]
             for mid in query.get("message_ids", []):
                 self._scheduled.get(cid, {}).pop(mid, None)
+            self._reply(client_id, extra, {"@type": "ok"})
+            return
+
+        if qtype == "leaveChat":
+            cid = int(query["chat_id"])
+            if cid in self.leave_chat_errors:
+                code, msg = self.leave_chat_errors[cid]
+                self._reply(client_id, extra, {"@type": "error", "code": code, "message": msg})
+                return
+            self.left_chat_ids.append(cid)
             self._reply(client_id, extra, {"@type": "ok"})
             return
 

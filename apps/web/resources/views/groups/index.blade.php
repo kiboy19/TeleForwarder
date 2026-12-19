@@ -73,6 +73,9 @@
                             can_send_photos: typeof c.can_send_photos === 'boolean' ? c.can_send_photos : null,
                         })));
                     },
+                    get selectedChatIdsJson() {
+                        return JSON.stringify(this.selectedChatIds.map(id => Number(id)));
+                    },
                     async fetchChats() {
                         this.loading = true;
                         this.error = '';
@@ -115,6 +118,12 @@
                         this.topicChat = null;
                         this.selectedChatIds = this.chats
                             .filter(c => c.can_send_photos === true)
+                            .map(c => Number(c.chat_id));
+                    },
+                    selectPhotoRestricted() {
+                        this.topicChat = null;
+                        this.selectedChatIds = this.chats
+                            .filter(c => c.can_send_photos === false)
                             .map(c => Number(c.chat_id));
                     },
                     clearSelection() {
@@ -203,10 +212,14 @@
                                            class="rounded border-[#C3D0E2] text-sky-600 focus:ring-sky-500">
                                     <span>Pilih Semua (<span x-text="filteredChats.length"></span>)</span>
                                 </label>
-                                <div class="flex items-center gap-2">
+                                <div class="flex flex-wrap items-center gap-2">
                                     <button type="button" x-show="supportedChatsCount > 0" @click="selectPhotoSupported()"
                                             class="font-semibold text-teal-700 hover:text-teal-900 cursor-pointer">
-                                        Pilih Support Foto
+                                        Pilih Foto
+                                    </button>
+                                    <button type="button" x-show="restrictedChatsCount > 0" @click="selectPhotoRestricted()"
+                                            class="font-semibold text-rose-700 hover:text-rose-900 cursor-pointer">
+                                        Pilih Dibatasi
                                     </button>
                                     <button type="button" x-show="selectedChatIds.length > 0" @click="clearSelection()"
                                             class="font-medium text-slate-500 hover:text-rose-600 cursor-pointer">
@@ -341,6 +354,29 @@
                                     <span x-text="'Simpan ' + selectedChatIds.length + ' Grup Terpilih'"></span>
                                 </button>
                             </form>
+
+                            <form method="POST" action="{{ route('groups.leave', $account) }}"
+                                  @submit="if (!confirm('Keluar dari ' + selectedChatIds.length + ' grup terpilih di Telegram? Akun akan benar-benar keluar dari grup tersebut (grup milik Creator otomatis dilindungi).')) $event.preventDefault()"
+                                  class="mt-3 rounded-xl border border-rose-200 bg-rose-50/70 p-3 space-y-2.5">
+                                @csrf
+                                <input type="hidden" name="chat_ids_json" :value="selectedChatIdsJson">
+                                <div class="text-xs font-semibold text-rose-900 flex items-center gap-1.5">
+                                    <i class="fa-solid fa-right-from-bracket text-rose-600" aria-hidden="true"></i>
+                                    <span>Bersihkan &amp; Keluar dari Telegram</span>
+                                </div>
+                                <label class="flex items-start gap-2 text-[11px] text-rose-900 cursor-pointer select-none">
+                                    <input type="checkbox" name="all_accounts" value="1"
+                                           class="mt-0.5 rounded border-rose-300 text-rose-600 focus:ring-rose-500">
+                                    <span>Keluar juga di semua akun siap lainnya yang tergabung di grup yang sama</span>
+                                </label>
+                                <p class="text-[11px] text-rose-800/80">
+                                    Grup di mana akun adalah pemilik (Creator) otomatis dilewati agar grup resmi Anda tetap aman.
+                                </p>
+                                <button type="submit" class="studio-btn-danger w-full text-xs py-2">
+                                    <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+                                    <span x-text="'Keluar dari Telegram (' + selectedChatIds.length + ' Grup)'"></span>
+                                </button>
+                            </form>
                         </template>
                     @endif
                 </div>
@@ -385,11 +421,57 @@
         </div>
 
         {{-- Kolom Kanan: Daftar Grup Tersimpan --}}
+        @php
+            $savedGroupsMeta = $groups->map(fn ($g) => [
+                'id' => (int) $g->id,
+                'chat_id' => (int) $g->chat_id,
+                'can_send_photos' => $g->can_send_photos,
+            ])->values()->all();
+        @endphp
         <div class="lg:col-span-8 space-y-4"
              x-data="{
                 allLinks: @js($copyableLinks),
+                savedMeta: @js($savedGroupsMeta),
+                selectedSavedIds: [],
                 copiedAll: false,
                 copiedGroupId: null,
+                get allSavedSelected() {
+                    return this.savedMeta.length > 0 && this.savedMeta.every(g => this.selectedSavedIds.includes(g.id));
+                },
+                get restrictedSavedCount() {
+                    return this.savedMeta.filter(g => g.can_send_photos === false).length;
+                },
+                get selectedSavedIdsJson() {
+                    return JSON.stringify(this.selectedSavedIds);
+                },
+                get selectedSavedChatIds() {
+                    const idSet = new Set(this.selectedSavedIds);
+                    const cids = this.savedMeta.filter(g => idSet.has(g.id)).map(g => g.chat_id);
+                    return Array.from(new Set(cids));
+                },
+                get selectedSavedChatIdsJson() {
+                    return JSON.stringify(this.selectedSavedChatIds);
+                },
+                toggleSaved(id) {
+                    const idx = this.selectedSavedIds.indexOf(id);
+                    if (idx >= 0) this.selectedSavedIds.splice(idx, 1);
+                    else this.selectedSavedIds.push(id);
+                },
+                toggleSelectAllSaved() {
+                    if (this.allSavedSelected) {
+                        this.selectedSavedIds = [];
+                    } else {
+                        this.selectedSavedIds = this.savedMeta.map(g => g.id);
+                    }
+                },
+                selectRestrictedSaved() {
+                    this.selectedSavedIds = this.savedMeta
+                        .filter(g => g.can_send_photos === false)
+                        .map(g => g.id);
+                },
+                clearSavedSelection() {
+                    this.selectedSavedIds = [];
+                },
                 async copyText(text) {
                     if (!text) return false;
                     try {
@@ -504,44 +586,108 @@
                             <span x-show="copiedAll" x-cloak>{{ count($copyableLinks) }} Link Tersalin &#10003;</span>
                         </button>
                     </div>
+
+                    @if ($groups->isNotEmpty())
+                        <div class="pt-3 border-t border-[#DCE4F0] space-y-2.5 text-xs">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex flex-wrap items-center gap-3">
+                                    <label class="inline-flex items-center gap-1.5 font-semibold text-sky-700 cursor-pointer select-none">
+                                        <input type="checkbox" :checked="allSavedSelected" @change="toggleSelectAllSaved()"
+                                               class="rounded border-[#C3D0E2] text-sky-600 focus:ring-sky-500">
+                                        <span>Pilih Semua ({{ $groups->count() }})</span>
+                                    </label>
+                                    <button type="button" x-show="restrictedSavedCount > 0" @click="selectRestrictedSaved()"
+                                            class="font-semibold text-rose-700 hover:text-rose-900 cursor-pointer">
+                                        <i class="fa-solid fa-ban mr-0.5" aria-hidden="true"></i>
+                                        Pilih Foto Dibatasi (<span x-text="restrictedSavedCount"></span>)
+                                    </button>
+                                    <button type="button" x-show="selectedSavedIds.length > 0" x-cloak @click="clearSavedSelection()"
+                                            class="font-medium text-slate-500 hover:text-rose-600 cursor-pointer">
+                                        Bersihkan
+                                    </button>
+                                </div>
+                                <span x-show="selectedSavedIds.length > 0" x-cloak
+                                      class="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 font-semibold"
+                                      x-text="selectedSavedIds.length + ' grup dipilih'"></span>
+                            </div>
+
+                            <div x-show="selectedSavedIds.length > 0" x-cloak
+                                 class="rounded-xl border border-rose-200 bg-rose-50/70 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                                <form method="POST" action="{{ route('groups.destroy-bulk', $account) }}"
+                                      @submit="if (!confirm('Hapus ' + selectedSavedIds.length + ' grup terpilih dari daftar Grup Tersimpan? Akun tetap tergabung di grup Telegram.')) $event.preventDefault()">
+                                    @csrf
+                                    <input type="hidden" name="saved_group_ids_json" :value="selectedSavedIdsJson">
+                                    <button type="submit" class="studio-btn-outline text-xs border-slate-300 bg-white">
+                                        <i class="fa-regular fa-trash-can text-slate-600" aria-hidden="true"></i>
+                                        <span x-text="'Hapus dari Daftar Saja (' + selectedSavedIds.length + ')'"></span>
+                                    </button>
+                                </form>
+
+                                @if ($account->auth_status === 'ready')
+                                    <form method="POST" action="{{ route('groups.leave', $account) }}"
+                                          @submit="if (!confirm('Keluar dari ' + selectedSavedChatIds.length + ' grup Telegram terpilih dan hapus dari Grup Tersimpan? Grup milik Creator otomatis dilindungi.')) $event.preventDefault()"
+                                          class="flex flex-wrap items-center gap-3">
+                                        @csrf
+                                        <input type="hidden" name="chat_ids_json" :value="selectedSavedChatIdsJson">
+                                        <label class="inline-flex items-center gap-1.5 text-[11px] font-medium text-rose-900 cursor-pointer select-none">
+                                            <input type="checkbox" name="all_accounts" value="1"
+                                                   class="rounded border-rose-300 text-rose-600 focus:ring-rose-500">
+                                            <span>Semua akun siap</span>
+                                        </label>
+                                        <button type="submit" class="studio-btn-danger text-xs py-1.5 px-3.5">
+                                            <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+                                            <span x-text="'Keluar Telegram & Hapus (' + selectedSavedChatIds.length + ')'"></span>
+                                        </button>
+                                    </form>
+                                @endif
+                            </div>
+                        </div>
+                    @endif
                 </div>
             </div>
 
             @forelse ($groups as $group)
                 <div class="studio-card {{ $group->is_active ? '' : 'opacity-70' }}">
                     <div class="studio-card-head">
-                        <div class="min-w-0">
-                            <h3 class="font-bold text-slate-900 text-sm sm:text-base flex flex-wrap items-center gap-1.5">
-                                <span>{{ $group->chat_title }}</span>
-                                @if ($group->topic_title)
-                                    <span class="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-xs font-medium">/ {{ $group->topic_title }}</span>
-                                @endif
-                                @if ($group->can_send_photos === true)
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-semibold">
-                                        <i class="fa-regular fa-image" aria-hidden="true"></i> Support Foto
-                                    </span>
-                                @elseif ($group->can_send_photos === false)
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[11px] font-semibold">
-                                        <i class="fa-solid fa-ban" aria-hidden="true"></i> Foto Dibatasi
-                                    </span>
-                                @else
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
-                                        <i class="fa-regular fa-circle-question" aria-hidden="true"></i> Belum Dicek
-                                    </span>
-                                @endif
-                            </h3>
-                            <p class="text-[11px] font-mono text-slate-500 mt-0.5">
-                                Chat ID: {{ $group->chat_id }}
-                                @if ($group->topic_id)
-                                    &middot; Topik ID: {{ $group->topic_id }}
-                                @endif
-                                @if ($group->media_checked_at)
-                                    &middot; Cek media: {{ $group->media_checked_at->setTimezone(config('rajahemat.display_timezone', 'Asia/Jakarta'))->format('d M H:i') }} WIB
-                                @endif
-                            </p>
+                        <div class="flex items-start gap-2.5 min-w-0">
+                            <input type="checkbox"
+                                   :checked="selectedSavedIds.includes({{ $group->id }})"
+                                   @change="toggleSaved({{ $group->id }})"
+                                   aria-label="Pilih {{ $group->chat_title }}"
+                                   class="mt-1 rounded border-[#C3D0E2] text-sky-600 focus:ring-sky-500 shrink-0 cursor-pointer">
+                            <div class="min-w-0">
+                                <h3 class="font-bold text-slate-900 text-sm sm:text-base flex flex-wrap items-center gap-1.5">
+                                    <span>{{ $group->chat_title }}</span>
+                                    @if ($group->topic_title)
+                                        <span class="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-xs font-medium">/ {{ $group->topic_title }}</span>
+                                    @endif
+                                    @if ($group->can_send_photos === true)
+                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-semibold">
+                                            <i class="fa-regular fa-image" aria-hidden="true"></i> Support Foto
+                                        </span>
+                                    @elseif ($group->can_send_photos === false)
+                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[11px] font-semibold">
+                                            <i class="fa-solid fa-ban" aria-hidden="true"></i> Foto Dibatasi
+                                        </span>
+                                    @else
+                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
+                                            <i class="fa-regular fa-circle-question" aria-hidden="true"></i> Belum Dicek
+                                        </span>
+                                    @endif
+                                </h3>
+                                <p class="text-[11px] font-mono text-slate-500 mt-0.5">
+                                    Chat ID: {{ $group->chat_id }}
+                                    @if ($group->topic_id)
+                                        &middot; Topik ID: {{ $group->topic_id }}
+                                    @endif
+                                    @if ($group->media_checked_at)
+                                        &middot; Cek media: {{ $group->media_checked_at->setTimezone(config('rajahemat.display_timezone', 'Asia/Jakarta'))->format('d M H:i') }} WIB
+                                    @endif
+                                </p>
+                            </div>
                         </div>
 
-                        <div class="flex items-center gap-2 shrink-0">
+                        <div class="flex flex-wrap items-center gap-2 shrink-0">
                             <form method="POST" action="{{ route('groups.toggle', [$account, $group]) }}">
                                 @csrf
                                 <button type="submit"
@@ -551,11 +697,25 @@
                                 </button>
                             </form>
 
+                            @if ($account->auth_status === 'ready')
+                                <form method="POST" action="{{ route('groups.leave', $account) }}"
+                                      onsubmit="return confirm('Keluar dari grup {{ addslashes($group->chat_title) }} di Telegram (akun {{ addslashes($account->label) }}) dan hapus dari Grup Tersimpan?')">
+                                    @csrf
+                                    <input type="hidden" name="chat_ids[]" value="{{ $group->chat_id }}">
+                                    <button type="submit" title="Keluar dari grup di Telegram & hapus dari daftar"
+                                            class="studio-btn-danger py-1 px-3">
+                                        <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+                                        <span>Keluar</span>
+                                    </button>
+                                </form>
+                            @endif
+
                             <form method="POST" action="{{ route('groups.destroy', [$account, $group]) }}"
-                                  onsubmit="return confirm('Hapus grup ini dari daftar Grup Tersimpan? Riwayat pengiriman dan jadwal aktif tetap aman.')">
+                                  onsubmit="return confirm('Hapus grup ini dari daftar Grup Tersimpan saja? Akun tetap tergabung di Telegram.')">
                                 @csrf
                                 @method('DELETE')
-                                <button type="submit" class="studio-btn-danger py-1 px-3">
+                                <button type="submit" title="Hapus dari daftar dashboard saja"
+                                        class="studio-btn-outline py-1 px-3 text-slate-600 hover:text-rose-700 hover:border-rose-300">
                                     <i class="fa-regular fa-trash-can" aria-hidden="true"></i>
                                     <span>Hapus</span>
                                 </button>

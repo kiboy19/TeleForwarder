@@ -65,6 +65,21 @@ class CheckChatPermissionsResponse(BaseModel):
     permissions: dict[str, bool | None]
 
 
+class LeaveChatsRequest(BaseModel):
+    chat_ids: list[int] = Field(min_length=1, max_length=100)
+
+
+class LeaveChatResult(BaseModel):
+    chat_id: int
+    outcome: Literal["left", "already_left", "skipped_not_group", "skipped_owner", "failed"]
+    error_code: str | None = None
+    error_detail: str | None = None
+
+
+class LeaveChatsResponse(BaseModel):
+    results: list[LeaveChatResult]
+
+
 class ForumTopicSummary(BaseModel):
     topic_id: int
     title: str

@@ -527,6 +527,142 @@ class SavedGroupController extends Controller
         return redirect()->route('groups.index', $account)->with('status', $msg);
     }
 
+    public function destroyBulk(Request $request, TelegramAccount $account): RedirectResponse
+    {
+        if (! $request->has('saved_group_ids') && $request->filled('saved_group_ids_json')) {
+            $decoded = json_decode((string) $request->input('saved_group_ids_json'), true);
+            if (! is_array($decoded)) {
+                throw ValidationException::withMessages([
+                    'saved_group_ids' => 'Daftar grup terpilih tidak valid.',
+                ]);
+            }
+            $request->merge(['saved_group_ids' => $decoded]);
+        }
+
+        $data = $request->validate([
+            'saved_group_ids' => ['required', 'array', 'min:1', 'max:200'],
+            'saved_group_ids.*' => ['integer'],
+        ]);
+
+        $ids = array_values(array_unique(array_map('intval', (array) $data['saved_group_ids'])));
+        $deleted = $account->savedGroups()->whereIn('id', $ids)->delete();
+
+        return redirect()->route('groups.index', $account)
+            ->with('status', "{$deleted} grup berhasil dihapus dari Grup Tersimpan (akun tetap berada di grup Telegram).");
+    }
+
+    public function leaveChats(Request $request, TelegramAccount $account): RedirectResponse
+    {
+        if (! $request->has('chat_ids') && $request->filled('chat_ids_json')) {
+            $decoded = json_decode((string) $request->input('chat_ids_json'), true);
+            if (! is_array($decoded)) {
+                throw ValidationException::withMessages([
+                    'chat_ids' => 'Daftar grup terpilih tidak valid.',
+                ]);
+            }
+            $request->merge(['chat_ids' => $decoded]);
+        }
+
+        $data = $request->validate([
+            'chat_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'chat_ids.*' => ['integer'],
+            'all_accounts' => ['sometimes', 'boolean'],
+        ]);
+
+        $chatIds = array_values(array_unique(array_map('intval', (array) $data['chat_ids'])));
+        $allAccounts = (bool) ($data['all_accounts'] ?? false);
+
+        if ($allAccounts) {
+            $targetAccounts = TelegramAccount::active()
+                ->where('auth_status', 'ready')
+                ->orderBy('created_at')
+                ->get();
+        } else {
+            if ($account->auth_status !== 'ready') {
+                return redirect()->route('groups.index', $account)
+                    ->withErrors(['leave_chats' => 'Akun belum terhubung (status bukan Siap).']);
+            }
+            $targetAccounts = collect([$account]);
+        }
+
+        if ($targetAccounts->isEmpty()) {
+            return redirect()->route('groups.index', $account)
+                ->withErrors(['leave_chats' => 'Tidak ada akun Telegram berstatus Siap untuk keluar dari grup.']);
+        }
+
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(120);
+        }
+
+        $leftCount = 0;
+        $alreadyLeftCount = 0;
+        $removedSavedCount = 0;
+        $skippedOwnerCount = 0;
+        $skippedNotGroupCount = 0;
+        $failedCount = 0;
+        $accountErrors = 0;
+
+        foreach ($targetAccounts as $targetAcc) {
+            try {
+                $results = $this->tdlib->leaveChats($targetAcc->id, $chatIds);
+            } catch (TdlibServiceException) {
+                $accountErrors++;
+
+                continue;
+            }
+
+            $chatIdsToClean = [];
+            foreach ($results as $row) {
+                match ($row['outcome']) {
+                    'left' => (function () use (&$leftCount, &$chatIdsToClean, $row): void {
+                        $leftCount++;
+                        $chatIdsToClean[] = (int) $row['chat_id'];
+                    })(),
+                    'already_left' => (function () use (&$alreadyLeftCount, &$chatIdsToClean, $row): void {
+                        $alreadyLeftCount++;
+                        $chatIdsToClean[] = (int) $row['chat_id'];
+                    })(),
+                    'skipped_owner' => $skippedOwnerCount++,
+                    'skipped_not_group' => $skippedNotGroupCount++,
+                    default => $failedCount++,
+                };
+            }
+
+            if ($chatIdsToClean !== []) {
+                $removedSavedCount += $targetAcc->savedGroups()
+                    ->whereIn('chat_id', array_values(array_unique($chatIdsToClean)))
+                    ->delete();
+            }
+        }
+
+        $scopeLabel = $allAccounts ? " ({$targetAccounts->count()} akun siap)" : " (akun {$account->label})";
+        $parts = ["{$leftCount} keluar dari Telegram"];
+        if ($removedSavedCount > 0) {
+            $parts[] = "{$removedSavedCount} dihapus dari Grup Tersimpan";
+        }
+        if ($alreadyLeftCount > 0) {
+            $parts[] = "{$alreadyLeftCount} sudah tidak tergabung";
+        }
+        if ($skippedOwnerCount > 0) {
+            $parts[] = "{$skippedOwnerCount} dilewati karena akun adalah pemilik (Creator) grup";
+        }
+        if ($skippedNotGroupCount > 0) {
+            $parts[] = "{$skippedNotGroupCount} dilewati (bukan grup)";
+        }
+
+        $summary = 'Proses keluar grup'.$scopeLabel.': '.implode(', ', $parts).'.';
+
+        if ($failedCount > 0 || $accountErrors > 0) {
+            return redirect()->route('groups.index', $account)
+                ->with('status', $summary)
+                ->withErrors([
+                    'leave_chats' => "Sebagian permintaan gagal diproses ({$failedCount} grup gagal keluar, {$accountErrors} akun gagal dihubungi).",
+                ]);
+        }
+
+        return redirect()->route('groups.index', $account)->with('status', $summary);
+    }
+
     private function findSavedJoinLink(int $chatId): ?string
     {
         $link = GroupJoinItem::query()

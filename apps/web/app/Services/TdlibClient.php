@@ -290,4 +290,33 @@ class TdlibClient
 
         return $out;
     }
+
+    /**
+     * @param  array<int, int>  $chatIds
+     * @return array<int, array{chat_id: int, outcome: string, error_code: string|null, error_detail: string|null}>
+     */
+    public function leaveChats(string $accountId, array $chatIds): array
+    {
+        $timeout = max(60, (int) config('rajahemat.tdlib_timeout_seconds', 20));
+        $res = $this->parseJson(
+            $this->send(fn () => $this->http()->timeout($timeout)->post("/accounts/{$accountId}/chats/leave", [
+                'chat_ids' => array_values(array_map('intval', $chatIds)),
+            ]))
+        );
+
+        $out = [];
+        foreach ((array) ($res['results'] ?? []) as $row) {
+            if (! is_array($row) || ! isset($row['chat_id'])) {
+                continue;
+            }
+            $out[] = [
+                'chat_id' => (int) $row['chat_id'],
+                'outcome' => (string) ($row['outcome'] ?? 'failed'),
+                'error_code' => isset($row['error_code']) ? (string) $row['error_code'] : null,
+                'error_detail' => isset($row['error_detail']) ? (string) $row['error_detail'] : null,
+            ];
+        }
+
+        return $out;
+    }
 }

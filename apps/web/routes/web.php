@@ -99,6 +99,8 @@ Route::middleware('auth')->group(function (): void {
             ->name('groups.telegram-topics');
         Route::post('/accounts/{account}/groups/sync-links', [SavedGroupController::class, 'syncLinks'])->name('groups.sync-links');
         Route::post('/accounts/{account}/groups/check-media', [SavedGroupController::class, 'checkMediaSupport'])->name('groups.check-media');
+        Route::post('/accounts/{account}/groups/leave', [SavedGroupController::class, 'leaveChats'])->name('groups.leave');
+        Route::post('/accounts/{account}/groups/bulk-destroy', [SavedGroupController::class, 'destroyBulk'])->name('groups.destroy-bulk');
         Route::post('/accounts/{account}/groups/bulk', [SavedGroupController::class, 'storeBulk'])->name('groups.store-bulk');
         Route::post('/accounts/{account}/groups', [SavedGroupController::class, 'store'])->name('groups.store');
         Route::patch('/accounts/{account}/groups/{savedGroup}', [SavedGroupController::class, 'update'])->name('groups.update');

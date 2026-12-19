@@ -36,6 +36,9 @@ from app.schemas import (
     ForumTopicSummary,
     JoinByLinkRequest,
     JoinByLinkResponse,
+    LeaveChatResult,
+    LeaveChatsRequest,
+    LeaveChatsResponse,
     MessagesResponse,
     PasswordRequest,
     PhoneRequest,
@@ -513,6 +516,151 @@ def create_app(
             permissions[str(cid)] = can_send
 
         return CheckChatPermissionsResponse(permissions=permissions)
+
+    @app.post(
+        "/accounts/{account_id}/chats/leave",
+        response_model=LeaveChatsResponse,
+        dependencies=[Depends(require_internal_token)],
+    )
+    async def leave_chats(
+        account_id: UUID, body: LeaveChatsRequest
+    ) -> LeaveChatsResponse:
+        session = manager.get_session(account_id)
+        if session is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Account is not connected",
+            )
+        if session.auth_status != "ready":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Account is not ready (status: {session.auth_status})",
+            )
+
+        results: list[LeaveChatResult] = []
+        seen: set[int] = set()
+
+        for raw_cid in body.chat_ids:
+            cid = int(raw_cid)
+            if cid in seen:
+                continue
+            seen.add(cid)
+
+            try:
+                await _ensure_chat_loaded(account_id, cid)
+                chat = await manager.send_request(account_id, {"@type": "getChat", "chat_id": cid})
+            except TdLibRequestError as exc:
+                if exc.mapped.error_code in ("CHAT_NOT_FOUND", "CHANNEL_PRIVATE"):
+                    results.append(LeaveChatResult(chat_id=cid, outcome="already_left"))
+                else:
+                    results.append(
+                        LeaveChatResult(
+                            chat_id=cid,
+                            outcome="failed",
+                            error_code=exc.mapped.error_code,
+                            error_detail=exc.mapped.error_detail,
+                        )
+                    )
+                continue
+
+            ctype_obj = chat.get("type") or {}
+            ctype = ctype_obj.get("@type", "")
+            member_status_type = ""
+
+            if ctype == "chatTypeSupergroup":
+                if ctype_obj.get("is_channel", False):
+                    results.append(
+                        LeaveChatResult(
+                            chat_id=cid,
+                            outcome="skipped_not_group",
+                            error_code="NOT_A_GROUP",
+                            error_detail="Channel tidak diproses oleh fitur keluar grup.",
+                        )
+                    )
+                    continue
+                if ctype_obj.get("supergroup_id"):
+                    try:
+                        sg = await manager.send_request(
+                            account_id,
+                            {
+                                "@type": "getSupergroup",
+                                "supergroup_id": int(ctype_obj["supergroup_id"]),
+                            },
+                        )
+                        if sg.get("is_channel", False):
+                            results.append(
+                                LeaveChatResult(
+                                    chat_id=cid,
+                                    outcome="skipped_not_group",
+                                    error_code="NOT_A_GROUP",
+                                    error_detail="Channel tidak diproses oleh fitur keluar grup.",
+                                )
+                            )
+                            continue
+                        member_status_type = str((sg.get("status") or {}).get("@type", ""))
+                    except TdLibRequestError:
+                        member_status_type = ""
+            elif ctype == "chatTypeBasicGroup":
+                if ctype_obj.get("basic_group_id"):
+                    try:
+                        bg = await manager.send_request(
+                            account_id,
+                            {
+                                "@type": "getBasicGroup",
+                                "basic_group_id": int(ctype_obj["basic_group_id"]),
+                            },
+                        )
+                        member_status_type = str((bg.get("status") or {}).get("@type", ""))
+                    except TdLibRequestError:
+                        member_status_type = ""
+            else:
+                results.append(
+                    LeaveChatResult(
+                        chat_id=cid,
+                        outcome="skipped_not_group",
+                        error_code="NOT_A_GROUP",
+                        error_detail="Hanya grup Telegram yang dapat ditinggalkan.",
+                    )
+                )
+                continue
+
+            if member_status_type in ("chatMemberStatusLeft", "chatMemberStatusBanned"):
+                results.append(LeaveChatResult(chat_id=cid, outcome="already_left"))
+                continue
+
+            if member_status_type == "chatMemberStatusCreator":
+                results.append(
+                    LeaveChatResult(
+                        chat_id=cid,
+                        outcome="skipped_owner",
+                        error_code="CHAT_OWNER",
+                        error_detail="Akun adalah pemilik (Creator) grup ini.",
+                    )
+                )
+                continue
+
+            try:
+                await manager.send_request(account_id, {"@type": "leaveChat", "chat_id": cid})
+                results.append(LeaveChatResult(chat_id=cid, outcome="left"))
+            except TdLibRequestError as exc:
+                raw_upper = (exc.mapped.error_detail or "").upper()
+                if (
+                    exc.mapped.error_code in ("CHAT_NOT_FOUND", "CHANNEL_PRIVATE")
+                    or "USER_NOT_PARTICIPANT" in raw_upper
+                    or "NOT A MEMBER" in raw_upper
+                ):
+                    results.append(LeaveChatResult(chat_id=cid, outcome="already_left"))
+                else:
+                    results.append(
+                        LeaveChatResult(
+                            chat_id=cid,
+                            outcome="failed",
+                            error_code=exc.mapped.error_code,
+                            error_detail=exc.mapped.error_detail,
+                        )
+                    )
+
+        return LeaveChatsResponse(results=results)
 
     @app.post(
         "/accounts/{account_id}/chats/resolve-links",

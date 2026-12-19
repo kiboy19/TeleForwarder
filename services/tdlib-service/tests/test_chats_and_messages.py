@@ -185,3 +185,77 @@ def test_check_permissions_evaluates_group_default_admin_and_restricted_statuses
     assert perms["-1005333333333"] is False
     assert perms["-998877"] is True
     assert perms["-1005444444444"] is False
+
+
+def test_leave_chats_handles_group_owner_non_group_already_left_and_errors(
+    api_client, ready_account_id, fake_backend
+):
+    headers = {"X-Internal-Token": "test-internal-token"}
+
+    # 1. Normal supergroup member -> left
+    fake_backend.extra_chats[-1006111111111] = {
+        "@type": "chat",
+        "id": -1006111111111,
+        "title": "LPM No Foto",
+        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 6111111111, "is_channel": False},
+    }
+    fake_backend.supergroup_statuses[6111111111] = {"@type": "chatMemberStatusMember"}
+
+    # 2. Group owned by account -> skipped_owner (protected!)
+    fake_backend.extra_chats[-1006222222222] = {
+        "@type": "chat",
+        "id": -1006222222222,
+        "title": "Official Rajahemat",
+        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 6222222222, "is_channel": False},
+    }
+    fake_backend.supergroup_statuses[6222222222] = {"@type": "chatMemberStatusCreator"}
+
+    # 3. Already left -> already_left
+    fake_backend.extra_chats[-1006333333333] = {
+        "@type": "chat",
+        "id": -1006333333333,
+        "title": "LPM Sudah Keluar",
+        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 6333333333, "is_channel": False},
+    }
+    fake_backend.supergroup_statuses[6333333333] = {"@type": "chatMemberStatusLeft"}
+
+    # 4. Private chat -> skipped_not_group
+    # 777000123456 is Store Bot (chatTypePrivate)
+
+    # 5. Missing chat -> already_left
+    fake_backend.missing_chat_ids.add(-1006444444444)
+
+    # 6. TDLib error on leave -> failed
+    fake_backend.extra_chats[-1006555555555] = {
+        "@type": "chat",
+        "id": -1006555555555,
+        "title": "LPM Flood",
+        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 6555555555, "is_channel": False},
+    }
+    fake_backend.supergroup_statuses[6555555555] = {"@type": "chatMemberStatusMember"}
+    fake_backend.leave_chat_errors[-1006555555555] = (420, "FLOOD_WAIT_30")
+
+    res = api_client.post(
+        f"/accounts/{ready_account_id}/chats/leave",
+        headers=headers,
+        json={
+            "chat_ids": [
+                -1006111111111,
+                -1006222222222,
+                -1006333333333,
+                777000123456,
+                -1006444444444,
+                -1006555555555,
+            ]
+        },
+    )
+    assert res.status_code == 200
+    by_id = {r["chat_id"]: r for r in res.json()["results"]}
+    assert by_id[-1006111111111]["outcome"] == "left"
+    assert by_id[-1006222222222]["outcome"] == "skipped_owner"
+    assert by_id[-1006333333333]["outcome"] == "already_left"
+    assert by_id[777000123456]["outcome"] == "skipped_not_group"
+    assert by_id[-1006444444444]["outcome"] == "already_left"
+    assert by_id[-1006555555555]["outcome"] == "failed"
+    assert by_id[-1006555555555]["error_code"] == "FLOOD_WAIT"
+    assert fake_backend.left_chat_ids == [-1006111111111]
