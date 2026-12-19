@@ -45,6 +45,8 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     logging: *default-logging
+    mem_limit: 256m
+    memswap_limit: 384m
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-rajahemat_promo}
       POSTGRES_USER: ${POSTGRES_USER:-rajahemat}
@@ -67,7 +69,10 @@ services:
         TDLIB_BASE_IMAGE: ${TDLIB_BASE_IMAGE:-rajahemat-tdlib-base:pinned}
     restart: unless-stopped
     logging: *default-logging
+    mem_limit: 512m
+    memswap_limit: 768m
     environment:
+      MALLOC_ARENA_MAX: "2"
       TELEGRAM_API_ID: ${TELEGRAM_API_ID:?TELEGRAM_API_ID is required}
       TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:?TELEGRAM_API_HASH is required}
       TDLIB_INTERNAL_TOKEN: ${TDLIB_INTERNAL_TOKEN:?TDLIB_INTERNAL_TOKEN is required}
@@ -93,6 +98,8 @@ services:
       dockerfile: docker/web/Dockerfile
     restart: unless-stopped
     logging: *default-logging
+    mem_limit: 256m
+    memswap_limit: 384m
     environment:
       <<: *laravel-env
     volumes:
@@ -115,6 +122,8 @@ services:
     image: caddy:2-alpine
     restart: unless-stopped
     logging: *default-logging
+    mem_limit: 128m
+    memswap_limit: 192m
     ports:
       - "80:80"
       - "443:443"
@@ -137,7 +146,9 @@ services:
       dockerfile: docker/web/Dockerfile
     restart: unless-stopped
     logging: *default-logging
-    command: ["php", "artisan", "queue:work", "database", "--tries=1", "--timeout=90"]
+    mem_limit: 192m
+    memswap_limit: 256m
+    command: ["php", "artisan", "queue:work", "database", "--tries=1", "--timeout=90", "--memory=128", "--max-time=3600"]
     environment:
       <<: *laravel-env
     volumes:
@@ -156,6 +167,8 @@ services:
       dockerfile: docker/web/Dockerfile
     restart: unless-stopped
     logging: *default-logging
+    mem_limit: 128m
+    memswap_limit: 192m
     command: ["php", "artisan", "schedule:work"]
     environment:
       <<: *laravel-env

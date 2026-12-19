@@ -75,6 +75,7 @@ def create_app(
             yield
         finally:
             manager.stop()
+            await wh.aclose()
 
     app = FastAPI(title="Rajahemat TDLib Internal Service", lifespan=lifespan)
     app.state.manager = manager

@@ -25,6 +25,27 @@ class WebhookDispatcher:
         self._secret = webhook_secret
         self._transport = transport
         self._timeout = timeout_seconds
+        self._client: httpx.AsyncClient | None = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            kwargs: dict[str, Any] = {"timeout": self._timeout}
+            if self._transport is not None:
+                kwargs["transport"] = self._transport
+            else:
+                kwargs["limits"] = httpx.Limits(
+                    max_connections=20,
+                    max_keepalive_connections=5,
+                    keepalive_expiry=30.0,
+                )
+            self._client = httpx.AsyncClient(**kwargs)
+        return self._client
+
+    async def aclose(self) -> None:
+        client = self._client
+        self._client = None
+        if client is not None and not client.is_closed:
+            await client.aclose()
 
     async def emit(self, event: str, account_id: str, payload: dict[str, Any]) -> bool:
         if not self._url or not self._secret:
@@ -40,10 +61,8 @@ class WebhookDispatcher:
         }
 
         try:
-            async with httpx.AsyncClient(
-                transport=self._transport, timeout=self._timeout
-            ) as client:
-                response = await client.post(self._url, content=raw_body, headers=headers)
+            client = self._get_client()
+            response = await client.post(self._url, content=raw_body, headers=headers)
             if response.status_code >= 400:
                 logger.warning(
                     "webhook delivery rejected",

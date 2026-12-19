@@ -58,6 +58,19 @@ class TdLibRequestError(RuntimeError):
         super().__init__(f"{self.mapped.error_code}: {self.mapped.error_detail}")
 
 
+_MAX_PENDING_UPDATE_TASKS = 500
+_MAX_CANCELS_PER_ACCOUNT = 2000
+_STORAGE_OPTIMIZE_INTERVAL_SECONDS = 1800.0
+
+_HANDLED_ALWAYS_EVENTS: frozenset[str] = frozenset(
+    {
+        "updateAuthorizationState",
+        "updateMessageSendSucceeded",
+        "updateMessageSendFailed",
+    }
+)
+
+
 @dataclass
 class AccountSessionState:
     account_id: str
@@ -97,6 +110,8 @@ class ClientManager:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop_event = threading.Event()
         self._receiver_thread: threading.Thread | None = None
+        self._maintenance_task: asyncio.Task[Any] | None = None
+        self._dropped_update_count: int = 0
 
     def start(self) -> None:
         if self._receiver_thread and self._receiver_thread.is_alive():
@@ -110,9 +125,16 @@ class ClientManager:
             target=self._receive_loop, name="tdlib-receiver", daemon=True
         )
         self._receiver_thread.start()
+        if self._loop is not None and (
+            self._maintenance_task is None or self._maintenance_task.done()
+        ):
+            self._maintenance_task = self._loop.create_task(self._periodic_storage_optimize())
 
     def stop(self) -> None:
         self._stop_event.set()
+        if self._maintenance_task is not None and not self._maintenance_task.done():
+            self._maintenance_task.cancel()
+        self._maintenance_task = None
         if self._receiver_thread and self._receiver_thread.is_alive():
             self._receiver_thread.join(timeout=2.0)
         self._receiver_thread = None
@@ -122,7 +144,10 @@ class ClientManager:
         self._update_handlers.append(handler)
 
     def mark_client_initiated_cancel(self, account_id: UUID, chat_id: int, message_id: int) -> None:
-        self._client_initiated_cancels.setdefault(str(account_id), set()).add((chat_id, message_id))
+        bucket = self._client_initiated_cancels.setdefault(str(account_id), set())
+        if len(bucket) >= _MAX_CANCELS_PER_ACCOUNT:
+            bucket.clear()
+        bucket.add((chat_id, message_id))
 
     def unmark_client_initiated_cancel(self, account_id: UUID, chat_id: int, message_id: int) -> None:
         bucket = self._client_initiated_cancels.get(str(account_id))
@@ -190,13 +215,92 @@ class ClientManager:
             client_id = event.get("@client_id")
             if client_id is None:
                 continue
+            cid = int(client_id)
+            if not self._should_dispatch_update(cid, event):
+                continue
             if self._loop is not None and not self._loop.is_closed():
-                self._loop.call_soon_threadsafe(self._schedule_update, int(client_id), event)
+                self._loop.call_soon_threadsafe(self._schedule_update, cid, event)
+
+    def _should_dispatch_update(self, client_id: int, event: dict[str, Any]) -> bool:
+        """Drop high-volume noisy TDLib group updates before touching the asyncio loop."""
+        if self._update_handlers:
+            return True
+
+        etype = event.get("@type")
+        if etype in _HANDLED_ALWAYS_EVENTS:
+            return True
+
+        if etype == "updateDeleteMessages":
+            return bool(event.get("is_permanent", False) and not event.get("from_cache", False))
+
+        if etype == "updateNewMessage":
+            msg = event.get("message")
+            if not isinstance(msg, dict):
+                return False
+            if msg.get("sending_state") is not None or msg.get("scheduling_state") is not None:
+                return False
+            content = msg.get("content")
+            if not isinstance(content, dict) or content.get("@type") != "messagePhoto":
+                return False
+            sender = msg.get("sender_id")
+            if not isinstance(sender, dict) or sender.get("@type") != "messageSenderUser":
+                return False
+            account_id = self._client_to_account.get(client_id)
+            session = self._sessions.get(account_id) if account_id else None
+            if session is None or session.telegram_user_id is None:
+                return False
+            return sender.get("user_id") == session.telegram_user_id
+
+        return False
 
     def _schedule_update(self, client_id: int, event: dict[str, Any]) -> None:
+        if (
+            len(self._background_tasks) >= _MAX_PENDING_UPDATE_TASKS
+            and event.get("@type") != "updateAuthorizationState"
+        ):
+            self._dropped_update_count += 1
+            if self._dropped_update_count == 1 or self._dropped_update_count % 100 == 0:
+                logger.warning(
+                    "dropped tdlib update due to backpressure",
+                    extra={
+                        "context": {
+                            "client_id": client_id,
+                            "event_type": event.get("@type"),
+                            "pending_tasks": len(self._background_tasks),
+                            "total_dropped": self._dropped_update_count,
+                        }
+                    },
+                )
+            return
         task = asyncio.create_task(self._handle_update(client_id, event))
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
+
+    async def _periodic_storage_optimize(self) -> None:
+        try:
+            while not self._stop_event.is_set():
+                await asyncio.sleep(_STORAGE_OPTIMIZE_INTERVAL_SECONDS)
+                for session in list(self._sessions.values()):
+                    if session.auth_status != "ready":
+                        continue
+                    try:
+                        await self._send_on_client(
+                            session.client_id,
+                            {
+                                "@type": "optimizeStorage",
+                                "size": 50 * 1024 * 1024,
+                                "ttl": 3600,
+                                "count": 200,
+                                "immunity_delay": 600,
+                                "return_deleted_file_statistics": False,
+                                "chat_limit": 20,
+                            },
+                            timeout=10.0,
+                        )
+                    except Exception:
+                        pass
+        except asyncio.CancelledError:
+            return
 
     async def _handle_update(self, client_id: int, event: dict[str, Any]) -> None:
         account_id = self._client_to_account.get(client_id)
@@ -362,20 +466,32 @@ class ClientManager:
         # Fetch getMe BEFORE transitioning session.auth_status to "ready" so callers never observe
         # auth_status=="ready" with telegram_user_id=None.
         if new_status == "ready":
-            try:
-                await self._send_on_client(
-                    session.client_id,
-                    {
-                        "@type": "setOption",
-                        "name": "use_storage_optimizer",
-                        "value": {"@type": "optionValueBoolean", "value": True},
-                    },
-                )
-            except Exception as exc:
-                logger.warning(
-                    "failed to enable tdlib storage optimizer",
-                    extra={"context": {"account_id": session.account_id, "error": type(exc).__name__}},
-                )
+            for option_name in (
+                "ignore_inline_thumbnails",
+                "disable_network_statistics",
+                "disable_animated_emoji",
+                "use_storage_optimizer",
+            ):
+                try:
+                    await self._send_on_client(
+                        session.client_id,
+                        {
+                            "@type": "setOption",
+                            "name": option_name,
+                            "value": {"@type": "optionValueBoolean", "value": True},
+                        },
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "failed to enable tdlib memory/storage option",
+                        extra={
+                            "context": {
+                                "account_id": session.account_id,
+                                "option": option_name,
+                                "error": type(exc).__name__,
+                            }
+                        },
+                    )
             try:
                 me = await self._send_on_client(session.client_id, {"@type": "getMe"})
                 session.telegram_user_id = int(me["id"])
@@ -453,6 +569,7 @@ class ClientManager:
             pass
         finally:
             self._client_to_account.pop(session.client_id, None)
+            self._client_initiated_cancels.pop(acc_str, None)
             if self._sessions.get(acc_str) is session:
                 self._sessions.pop(acc_str, None)
 
@@ -559,6 +676,7 @@ class ClientManager:
                     pass
         finally:
             self._encryption_keys.pop(acc_str, None)
+            self._client_initiated_cancels.pop(acc_str, None)
             if session is not None:
                 self._client_to_account.pop(session.client_id, None)
             self._sessions.pop(acc_str, None)

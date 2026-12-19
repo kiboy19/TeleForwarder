@@ -169,5 +169,79 @@ async def test_ready_session_enables_storage_optimizer_and_disables_message_data
         opt = fake_backend.last_query("setOption")
         assert opt["name"] == "use_storage_optimizer"
         assert opt["value"] == {"@type": "optionValueBoolean", "value": True}
+
+        option_names = [q["name"] for _, q in fake_backend.queries if q.get("@type") == "setOption"]
+        assert "ignore_inline_thumbnails" in option_names
+        assert "disable_network_statistics" in option_names
+        assert "disable_animated_emoji" in option_names
+    finally:
+        manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_noisy_tdlib_updates_are_filtered_before_scheduling_tasks(
+    fake_backend, test_settings, webhook_recorder
+):
+    manager = ClientManager(fake_backend, test_settings, webhook_recorder.dispatcher)
+    manager.start()
+    try:
+        acc_id = uuid4()
+        await manager.connect_account(acc_id, "a2V5LXRlc3Q=")
+        await manager.submit_phone(acc_id, "+628123456789")
+        await manager.submit_code(acc_id, "12345")
+        await manager.submit_password(acc_id, "secret-pw")
+        cid = manager.get_session(acc_id).client_id
+
+        assert manager._should_dispatch_update(cid, {"@type": "updateUserStatus"}) is False
+        assert manager._should_dispatch_update(cid, {"@type": "updateChatLastMessage"}) is False
+        assert (
+            manager._should_dispatch_update(
+                cid,
+                {
+                    "@type": "updateNewMessage",
+                    "message": {
+                        "sender_id": {"@type": "messageSenderUser", "user_id": 123456},
+                        "content": {"@type": "messagePhoto"},
+                    },
+                },
+            )
+            is False
+        )
+        assert (
+            manager._should_dispatch_update(
+                cid,
+                {
+                    "@type": "updateNewMessage",
+                    "message": {
+                        "sender_id": {"@type": "messageSenderUser", "user_id": 900001},
+                        "sending_state": None,
+                        "scheduling_state": None,
+                        "content": {"@type": "messagePhoto"},
+                    },
+                },
+            )
+            is True
+        )
+        assert (
+            manager._should_dispatch_update(
+                cid,
+                {"@type": "updateDeleteMessages", "is_permanent": True, "from_cache": True},
+            )
+            is False
+        )
+        assert (
+            manager._should_dispatch_update(
+                cid,
+                {"@type": "updateDeleteMessages", "is_permanent": True, "from_cache": False},
+            )
+            is True
+        )
+
+        # Verify WebhookDispatcher reuses a single AsyncClient across multiple emissions
+        first_client = webhook_recorder.dispatcher._get_client()
+        second_client = webhook_recorder.dispatcher._get_client()
+        assert first_client is second_client
+        await webhook_recorder.dispatcher.aclose()
+        assert webhook_recorder.dispatcher._client is None
     finally:
         manager.stop()
