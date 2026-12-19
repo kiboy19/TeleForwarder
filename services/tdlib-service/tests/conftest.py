@@ -43,6 +43,8 @@ class FakeTdBackend:
         self.supergroup_statuses: dict[int, dict[str, Any]] = {}
         self.basic_group_statuses: dict[int, dict[str, Any]] = {}
         self.extra_chats: dict[int, dict[str, Any]] = {}
+        self.unloaded_chat_ids: set[int] = set()
+        self.missing_chat_ids: set[int] = set()
 
     def create_client_id(self) -> int:
         cid = self._next_client_id
@@ -190,6 +192,7 @@ class FakeTdBackend:
             return
 
         if qtype == "loadChats":
+            self.unloaded_chat_ids.clear()
             self._reply(client_id, extra, {"@type": "ok"})
             return
 
@@ -218,6 +221,9 @@ class FakeTdBackend:
 
         if qtype == "getChat":
             cid = int(query["chat_id"])
+            if cid in self.missing_chat_ids or cid in self.unloaded_chat_ids:
+                self._reply(client_id, extra, {"@type": "error", "code": 400, "message": "Chat not found"})
+                return
             if cid in self.extra_chats:
                 self._reply(client_id, extra, self.extra_chats[cid])
                 return
@@ -607,6 +613,9 @@ class FakeTdBackend:
 
         if qtype == "getChatScheduledMessages":
             cid = query["chat_id"]
+            if cid in self.missing_chat_ids or cid in self.unloaded_chat_ids:
+                self._reply(client_id, extra, {"@type": "error", "code": 400, "message": "Chat not found"})
+                return
             msgs = list(self._scheduled.get(cid, {}).values())
             self._reply(client_id, extra, {"@type": "messages", "messages": msgs})
             return

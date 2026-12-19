@@ -28,6 +28,7 @@ def test_map_flood_wait_extracts_retry_seconds():
         (400, "MESSAGE_ID_INVALID", "MESSAGE_NOT_FOUND"),
         (400, "SCHEDULE_TOO_MUCH", "SCHEDULE_TOO_MUCH"),
         (400, "SCHEDULE_DATE_INVALID", "SCHEDULE_DATE_INVALID"),
+        (400, "Chat not found", "CHAT_NOT_FOUND"),
         (500, "Something unexpected", "TDLIB_ERROR"),
     ],
 )

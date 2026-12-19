@@ -97,7 +97,12 @@ def test_cancel_scheduled_distinguishes_deleted_vs_already_missing(
         json={"chat_id": -1001987654321, "scheduled_message_id": 88001},
     )
     assert ok.status_code == 200
-    assert ok.json() == {"cancelled": True, "already_missing": False, "error_code": None}
+    assert ok.json() == {
+        "cancelled": True,
+        "already_missing": False,
+        "error_code": None,
+        "error_detail": None,
+    }
 
     missing = api_client.post(
         f"/accounts/{ready_account_id}/scheduled/cancel",
@@ -107,6 +112,38 @@ def test_cancel_scheduled_distinguishes_deleted_vs_already_missing(
     assert missing.status_code == 200
     assert missing.json()["cancelled"] is False
     assert missing.json()["already_missing"] is True
+
+
+def test_cancel_scheduled_auto_loads_unloaded_chat_and_surfaces_chat_not_found_detail(
+    api_client, fake_backend, ready_account_id
+):
+    headers = {"X-Internal-Token": "test-internal-token"}
+    quiet_chat_id = -1002500274140
+    fake_backend.seed_scheduled_message(quiet_chat_id, 99001)
+    # Simulate quiet chat not loaded in TDLib memory yet (returns "Chat not found" until loadChats runs)
+    fake_backend.unloaded_chat_ids.add(quiet_chat_id)
+
+    ok = api_client.post(
+        f"/accounts/{ready_account_id}/scheduled/cancel",
+        headers=headers,
+        json={"chat_id": quiet_chat_id, "scheduled_message_id": 99001},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["cancelled"] is True
+    assert any(q.get("@type") == "loadChats" for _, q in fake_backend.queries)
+
+    # Simulate permanently missing/inaccessible chat -> returns CHAT_NOT_FOUND + error_detail
+    gone_chat_id = -1009999999999
+    fake_backend.missing_chat_ids.add(gone_chat_id)
+    gone = api_client.post(
+        f"/accounts/{ready_account_id}/scheduled/cancel",
+        headers=headers,
+        json={"chat_id": gone_chat_id, "scheduled_message_id": 99002},
+    )
+    assert gone.status_code == 200
+    assert gone.json()["cancelled"] is False
+    assert gone.json()["error_code"] == "CHAT_NOT_FOUND"
+    assert gone.json()["error_detail"] == "Chat not found"
 
 
 @pytest.mark.asyncio

@@ -115,10 +115,16 @@ class DispatchCancellationService
         }
 
         $errorCode = (string) ($res['error_code'] ?? 'CANCEL_FAILED');
+        $errorDetail = isset($res['error_detail']) && is_string($res['error_detail']) && trim($res['error_detail']) !== ''
+            ? trim($res['error_detail'])
+            : null;
+        $detailSuffix = $errorDetail !== null && strcasecmp($errorDetail, $errorCode) !== 0
+            ? " — {$errorDetail}"
+            : '';
 
         throw new TdlibServiceException(
             $errorCode,
-            "Telegram menolak pembatalan target {$target->target_name_snapshot} ({$errorCode}). Jadwal masih aktif di Telegram.",
+            "Telegram menolak pembatalan target {$target->target_name_snapshot} ({$errorCode}{$detailSuffix}). Jadwal masih aktif di Telegram.",
             502
         );
     }

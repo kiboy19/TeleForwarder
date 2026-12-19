@@ -32,6 +32,8 @@ _EXACT_OR_SUBSTRING_MAP: tuple[tuple[str, str], ...] = (
     ("CHANNELS_TOO_MUCH", "CHANNELS_TOO_MUCH"),
     ("USERS_TOO_MUCH", "USERS_TOO_MUCH"),
     ("CHAT_INVALID", "CHAT_INVALID"),
+    ("CHAT_NOT_FOUND", "CHAT_NOT_FOUND"),
+    ("CHAT NOT FOUND", "CHAT_NOT_FOUND"),
 )
 
 

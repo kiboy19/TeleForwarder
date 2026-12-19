@@ -120,6 +120,7 @@ class CancelScheduledResponse(BaseModel):
     cancelled: bool
     already_missing: bool
     error_code: str | None = None
+    error_detail: str | None = None
 
 
 class ReconcileRequest(BaseModel):

@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import logging
 import mimetypes
 from pathlib import Path
+import time
 from typing import Any
 from uuid import UUID
 
@@ -124,6 +125,55 @@ def create_app(
         return HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Internal error"
         )
+
+    loaded_all_chats_at: dict[str, float] = {}
+
+    async def _load_chat_list(
+        account_id: UUID, chat_list: dict[str, Any], max_pages: int = 5, limit: int = 200
+    ) -> None:
+        for _ in range(max_pages):
+            try:
+                await manager.send_request(
+                    account_id,
+                    {"@type": "loadChats", "chat_list": chat_list, "limit": limit},
+                )
+            except TdLibRequestError as exc:
+                # TDLib returns 404 when all chats in this list have been loaded.
+                if exc.code == 404:
+                    break
+                break
+
+    async def _ensure_chat_loaded(account_id: UUID, chat_id: int) -> None:
+        try:
+            await manager.send_request(account_id, {"@type": "getChat", "chat_id": chat_id})
+            return
+        except TdLibRequestError as exc:
+            if exc.mapped.error_code != "CHAT_NOT_FOUND":
+                return
+
+        acc_key = str(account_id)
+        now_mono = time.monotonic()
+        if now_mono - loaded_all_chats_at.get(acc_key, 0.0) >= 60.0:
+            await _load_chat_list(account_id, {"@type": "chatListMain"}, max_pages=5, limit=200)
+            await _load_chat_list(account_id, {"@type": "chatListArchive"}, max_pages=3, limit=200)
+            loaded_all_chats_at[acc_key] = time.monotonic()
+
+        try:
+            await manager.send_request(account_id, {"@type": "getChat", "chat_id": chat_id})
+            return
+        except TdLibRequestError as exc:
+            if exc.mapped.error_code != "CHAT_NOT_FOUND":
+                return
+
+        if chat_id < -1_000_000_000_000:
+            sg_id = abs(chat_id) - 1_000_000_000_000
+            try:
+                await manager.send_request(
+                    account_id,
+                    {"@type": "createSupergroupChat", "supergroup_id": sg_id, "force": False},
+                )
+            except TdLibRequestError:
+                pass
 
     async def _resolve_can_be_forwarded(
         account_id: UUID, chat_id: int, msg: dict[str, Any]
@@ -429,6 +479,7 @@ def create_app(
             seen.add(cid)
             can_send: bool | None = None
             try:
+                await _ensure_chat_loaded(account_id, cid)
                 chat = await manager.send_request(account_id, {"@type": "getChat", "chat_id": cid})
                 ctype_obj = chat.get("type") or {}
                 ctype = ctype_obj.get("@type", "")
@@ -492,6 +543,7 @@ def create_app(
             seen.add(cid)
             resolved_link: str | None = None
             try:
+                await _ensure_chat_loaded(account_id, cid)
                 chat = await manager.send_request(account_id, {"@type": "getChat", "chat_id": cid})
                 ctype_obj = chat.get("type") or {}
                 ctype = ctype_obj.get("@type", "")
@@ -712,6 +764,7 @@ def create_app(
         account_id: UUID, chat_id: int
     ) -> ScheduledMessagesResponse:
         try:
+            await _ensure_chat_loaded(account_id, chat_id)
             res = await manager.send_request(
                 account_id,
                 {"@type": "getChatScheduledMessages", "chat_id": chat_id},
@@ -763,6 +816,7 @@ def create_app(
             query["message_thread_id"] = body.topic_id
 
         try:
+            await _ensure_chat_loaded(account_id, body.to_chat_id)
             res = await manager.send_request(account_id, query)
             msgs = res.get("messages") or []
             first = msgs[0] if msgs and msgs[0] else None
@@ -802,6 +856,7 @@ def create_app(
     ) -> CancelScheduledResponse:
         marked = False
         try:
+            await _ensure_chat_loaded(account_id, body.chat_id)
             sched_res = await manager.send_request(
                 account_id,
                 {"@type": "getChatScheduledMessages", "chat_id": body.chat_id},
@@ -811,7 +866,7 @@ def create_app(
             }
             if body.scheduled_message_id not in scheduled_ids:
                 return CancelScheduledResponse(
-                    cancelled=False, already_missing=True, error_code=None
+                    cancelled=False, already_missing=True, error_code=None, error_detail=None
                 )
 
             manager.mark_client_initiated_cancel(
@@ -828,7 +883,7 @@ def create_app(
                 },
             )
             return CancelScheduledResponse(
-                cancelled=True, already_missing=False, error_code=None
+                cancelled=True, already_missing=False, error_code=None, error_detail=None
             )
         except TdLibRequestError as exc:
             if marked:
@@ -839,6 +894,7 @@ def create_app(
                 cancelled=False,
                 already_missing=False,
                 error_code=exc.mapped.error_code,
+                error_detail=exc.mapped.error_detail,
             )
         except Exception as exc:
             if marked:
@@ -856,6 +912,7 @@ def create_app(
         account_id: UUID, body: ReconcileRequest
     ) -> ReconcileResponse:
         try:
+            await _ensure_chat_loaded(account_id, body.chat_id)
             if body.scheduled_message_id is not None:
                 sched_res = await manager.send_request(
                     account_id,
