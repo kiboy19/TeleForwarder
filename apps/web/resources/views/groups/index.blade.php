@@ -33,6 +33,7 @@
                     error: '',
                     query: '',
                     mediaFilter: 'all',
+                    actionMode: 'save',
                     chats: [],
                     selectedChatIds: [],
                     topicChat: null,
@@ -116,12 +117,14 @@
                     },
                     selectPhotoSupported() {
                         this.topicChat = null;
+                        this.actionMode = 'save';
                         this.selectedChatIds = this.chats
                             .filter(c => c.can_send_photos === true)
                             .map(c => Number(c.chat_id));
                     },
                     selectPhotoRestricted() {
                         this.topicChat = null;
+                        this.actionMode = 'leave';
                         this.selectedChatIds = this.chats
                             .filter(c => c.can_send_photos === false)
                             .map(c => Number(c.chat_id));
@@ -311,72 +314,89 @@
                             </form>
                         </template>
 
-                        {{-- Mode Simpan Banyak Grup Sekaligus --}}
+                        {{-- Mode Aksi Grup Terpilih (Simpan Sekaligus / Keluar dari Telegram) --}}
                         <template x-if="!topicChat && selectedChatIds.length > 0">
-                            <form method="POST" action="{{ route('groups.store-bulk', $account) }}" class="space-y-3 border-t border-[#DCE4F0] pt-3">
-                                @csrf
-                                <input type="hidden" name="groups_json" :value="bulkPayloadJson">
-
-                                <div class="text-xs text-slate-700 bg-sky-50 border border-sky-200 rounded-xl px-3 py-2 space-y-1">
-                                    <div class="font-semibold text-slate-900">
-                                        <i class="fa-solid fa-layer-group text-sky-600 mr-1" aria-hidden="true"></i>
-                                        <span x-text="selectedChatIds.length + ' grup terpilih untuk disimpan sekaligus'"></span>
-                                    </div>
-                                    <div x-show="selectedRestrictedCount > 0" class="text-[11px] text-amber-800">
-                                        <i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1" aria-hidden="true"></i>
-                                        <span x-text="selectedRestrictedCount + ' grup di antaranya membatasi pengiriman foto.'"></span>
-                                    </div>
+                            <div class="border-t border-[#DCE4F0] pt-3 space-y-3">
+                                <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F2F5FA] border border-[#DCE4F0]">
+                                    <button type="button" @click="actionMode = 'save'"
+                                            :class="actionMode === 'save' ? 'bg-teal-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+                                            class="py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1.5">
+                                        <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>
+                                        <span>Simpan (<span x-text="selectedChatIds.length"></span>)</span>
+                                    </button>
+                                    <button type="button" @click="actionMode = 'leave'"
+                                            :class="actionMode === 'leave' ? 'bg-rose-600 text-white shadow-xs' : 'text-rose-700 hover:bg-rose-50'"
+                                            class="py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1.5">
+                                        <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+                                        <span>Keluar Grup (<span x-text="selectedChatIds.length"></span>)</span>
+                                    </button>
                                 </div>
 
-                                @if ($tags->isNotEmpty())
-                                    <div>
-                                        <div class="text-xs font-semibold text-slate-600 mb-1.5">Pasang Tag ke Semua Grup Terpilih (Opsional)</div>
-                                        <div class="flex flex-wrap gap-1.5">
-                                            @foreach ($tags as $tag)
-                                                <label class="inline-flex items-center gap-1.5 text-[11px] bg-[#F8FAFD] border border-[#DCE4F0] hover:border-sky-300 rounded-full px-2.5 py-0.5 cursor-pointer">
-                                                    <input type="checkbox" name="tag_ids[]" value="{{ $tag->id }}"
-                                                           class="rounded border-[#C3D0E2] text-sky-600 focus:ring-sky-500">
-                                                    <span>#{{ $tag->name }}</span>
-                                                </label>
-                                            @endforeach
+                                <form x-show="actionMode === 'save'" method="POST" action="{{ route('groups.store-bulk', $account) }}" class="space-y-3">
+                                    @csrf
+                                    <input type="hidden" name="groups_json" :value="bulkPayloadJson">
+
+                                    <div class="text-xs text-slate-700 bg-sky-50 border border-sky-200 rounded-xl px-3 py-2 space-y-1">
+                                        <div class="font-semibold text-slate-900">
+                                            <i class="fa-solid fa-layer-group text-sky-600 mr-1" aria-hidden="true"></i>
+                                            <span x-text="selectedChatIds.length + ' grup terpilih untuk disimpan sekaligus'"></span>
+                                        </div>
+                                        <div x-show="selectedRestrictedCount > 0" class="text-[11px] text-amber-800">
+                                            <i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1" aria-hidden="true"></i>
+                                            <span x-text="selectedRestrictedCount + ' grup di antaranya membatasi pengiriman foto.'"></span>
                                         </div>
                                     </div>
-                                @endif
 
-                                <div>
-                                    <label class="block text-xs font-semibold text-slate-600 mb-1">Catatan Aturan Posting (Opsional, untuk semua terpilih)</label>
-                                    <textarea name="posting_rules_note" rows="2" placeholder="Mis. Maks 1x/jam, grup LPM aktif"
-                                              class="studio-input py-1.5 text-xs"></textarea>
-                                </div>
+                                    @if ($tags->isNotEmpty())
+                                        <div>
+                                            <div class="text-xs font-semibold text-slate-600 mb-1.5">Pasang Tag ke Semua Grup Terpilih (Opsional)</div>
+                                            <div class="flex flex-wrap gap-1.5">
+                                                @foreach ($tags as $tag)
+                                                    <label class="inline-flex items-center gap-1.5 text-[11px] bg-[#F8FAFD] border border-[#DCE4F0] hover:border-sky-300 rounded-full px-2.5 py-0.5 cursor-pointer">
+                                                        <input type="checkbox" name="tag_ids[]" value="{{ $tag->id }}"
+                                                               class="rounded border-[#C3D0E2] text-sky-600 focus:ring-sky-500">
+                                                        <span>#{{ $tag->name }}</span>
+                                                    </label>
+                                                @endforeach
+                                            </div>
+                                        </div>
+                                    @endif
 
-                                <button type="submit" class="studio-btn-teal w-full text-xs">
-                                    <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>
-                                    <span x-text="'Simpan ' + selectedChatIds.length + ' Grup Terpilih'"></span>
-                                </button>
-                            </form>
+                                    <div>
+                                        <label class="block text-xs font-semibold text-slate-600 mb-1">Catatan Aturan Posting (Opsional, untuk semua terpilih)</label>
+                                        <textarea name="posting_rules_note" rows="2" placeholder="Mis. Maks 1x/jam, grup LPM aktif"
+                                                  class="studio-input py-1.5 text-xs"></textarea>
+                                    </div>
 
-                            <form method="POST" action="{{ route('groups.leave', $account) }}"
-                                  @submit="if (!confirm('Keluar dari ' + selectedChatIds.length + ' grup terpilih di Telegram? Akun akan benar-benar keluar dari grup tersebut (grup milik Creator otomatis dilindungi).')) $event.preventDefault()"
-                                  class="mt-3 rounded-xl border border-rose-200 bg-rose-50/70 p-3 space-y-2.5">
-                                @csrf
-                                <input type="hidden" name="chat_ids_json" :value="selectedChatIdsJson">
-                                <div class="text-xs font-semibold text-rose-900 flex items-center gap-1.5">
-                                    <i class="fa-solid fa-right-from-bracket text-rose-600" aria-hidden="true"></i>
-                                    <span>Bersihkan &amp; Keluar dari Telegram</span>
-                                </div>
-                                <label class="flex items-start gap-2 text-[11px] text-rose-900 cursor-pointer select-none">
-                                    <input type="checkbox" name="all_accounts" value="1"
-                                           class="mt-0.5 rounded border-rose-300 text-rose-600 focus:ring-rose-500">
-                                    <span>Keluar juga di semua akun siap lainnya yang tergabung di grup yang sama</span>
-                                </label>
-                                <p class="text-[11px] text-rose-800/80">
-                                    Grup di mana akun adalah pemilik (Creator) otomatis dilewati agar grup resmi Anda tetap aman.
-                                </p>
-                                <button type="submit" class="studio-btn-danger w-full text-xs py-2">
-                                    <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
-                                    <span x-text="'Keluar dari Telegram (' + selectedChatIds.length + ' Grup)'"></span>
-                                </button>
-                            </form>
+                                    <button type="submit" class="studio-btn-teal w-full text-xs">
+                                        <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>
+                                        <span x-text="'Simpan ' + selectedChatIds.length + ' Grup Terpilih'"></span>
+                                    </button>
+                                </form>
+
+                                <form x-show="actionMode === 'leave'" method="POST" action="{{ route('groups.leave', $account) }}"
+                                      @submit="if (!confirm('Keluar dari ' + selectedChatIds.length + ' grup terpilih di Telegram? Akun akan benar-benar keluar dari grup tersebut (grup milik Creator otomatis dilindungi).')) $event.preventDefault()"
+                                      class="rounded-xl border border-rose-200 bg-rose-50/70 p-3 space-y-2.5">
+                                    @csrf
+                                    <input type="hidden" name="chat_ids_json" :value="selectedChatIdsJson">
+                                    <div class="text-xs font-semibold text-rose-900 flex items-center gap-1.5">
+                                        <i class="fa-solid fa-right-from-bracket text-rose-600" aria-hidden="true"></i>
+                                        <span x-text="'Keluar dari ' + selectedChatIds.length + ' Grup Telegram'"></span>
+                                    </div>
+                                    <label class="flex items-start gap-2 text-[11px] text-rose-900 cursor-pointer select-none">
+                                        <input type="checkbox" name="all_accounts" value="1"
+                                               class="mt-0.5 rounded border-rose-300 text-rose-600 focus:ring-rose-500">
+                                        <span>Keluar juga di semua akun siap lainnya yang tergabung di grup yang sama</span>
+                                    </label>
+                                    <p class="text-[11px] text-rose-800/80">
+                                        Langsung keluar dari Telegram tanpa perlu menyimpan grup lebih dulu. Grup di mana akun adalah pemilik (Creator) otomatis dilindungi.
+                                    </p>
+                                    <button type="submit" class="studio-btn-danger w-full text-xs py-2">
+                                        <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+                                        <span x-text="'Keluar dari Telegram (' + selectedChatIds.length + ' Grup)'"></span>
+                                    </button>
+                                </form>
+                            </div>
                         </template>
                     @endif
                 </div>
